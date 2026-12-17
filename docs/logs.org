@@ -19,7 +19,7 @@ Phase boundaries are git tags: =phase-0=, =phase-1=, and so on. =git log --oneli
 | 1 | complete | =phase-1= | prompt at =docs/phase-1-prompt.md= |
 | 2 | complete | =phase-2= | prompt at =docs/phase-2-prompt.md= |
 | 3 | complete | =phase-3= | prompt at =docs/phase-3-prompt.md=; tagged at v0.3.0, post-tag releases v0.3.1 to v0.3.3; closed 9 November 2026 |
-| 4 | | | |
+| 4 | in progress | | prompt at =docs/phase-4-prompt.md=; step 0 done 17 December 2026 |
 | 5 | | | |
 | 6 | | | |
 | 7 | | | |
@@ -27,6 +27,61 @@ Phase boundaries are git tags: =phase-0=, =phase-1=, and so on. =git log --oneli
 | 9 | | | |
 
 * Entries
+
+** 2026-12-17, phase 4 step 0: ledger evidence
+
+*Asked:* step 0 of =docs/phase-4-prompt.md=, read-only, on =docs/phase-4-step-0=: replay the prod ledger from the first phase 3 =collector_start= to today and report aggregates per ISO week for the three decisions of the prompt (the lifetime opening, whether inferred presence credits, presence outside the credit window), plus the absence buckets of section 7 and the short-logon count. Aggregates only, then stop for decisions. This entry and the prompt are the only files written.
+
+*Done:*
+- A copy of the prod shard, read with the packaged defaults (=micro_max= 10m, =tick= 30 s, =Europe/Copenhagen=) through =store.read_shard= and =replay=, by a scratch script outside the repository. 3238 events, 0 malformed; the copy's SHA-256 equal to the original's before and after, nothing written to the prod state directory.
+- The first phase 3 =collector_start= in prod is 28 October 2026 at 15:21, the v0.3.0 install; the counts run from that day to 17 December, today counted up to the time of the run.
+- Working days covered: 37 (36 past, today partial). One fails the opening test: 28 October, whose morning is phase 2 shape (419 minutes =unevidenced=). Candidate =opening_date=: Thursday 29 October 2026; from it every working day has observed presence, and none is empty.
+- Per ISO week, minutes. W44 holds 28 October, before the opening date. "Downtime, unlocked" is =downtime= whose last =lock=, =unlock= or boot start before it left the session unlocked; "night" is 22:00 to 06:00 and overlaps "before 07".
+
+| Week | Days | Present observed | Present inferred | Away | Downtime, unlocked | Before 07 | After 19 | Night |
+|---|---|---|---|---|---|---|---|---|
+| W44 | 3 | 758 | 41 | 17 | 84 | 0 | 56 | 0 |
+| W45 | 5 | 1933 | 71 | 58 | 5 | 0 | 259 | 120 |
+| W46 | 5 | 1990 | 3 | 40 | 0 | 0 | 107 | 5 |
+| W47 | 5 | 1776 | 0 | 100 | 0 | 0 | 187 | 7 |
+| W48 | 5 | 1641 | 5 | 321 | 0 | 0 | 0 | 0 |
+| W49 | 5 | 2100 | 3 | 36 | 0 | 6 | 262 | 126 |
+| W50 | 5 | 1475 | 83 | 94 | 0 | 0 | 0 | 0 |
+| W51 | 4 | 1707 | 4 | 21 | 0 | 9 | 385 | 129 |
+| Total | 37 | 13380 | 210 | 687 | 89 | 15 | 1256 | 387 |
+
+- Raw =away= intervals in the credit window (07:00 to 19:00), by section 7 band, each band including its lower bound and 55 to 65 including 65, lunch the first of 10m or more overlapping 11:00 to 11:30: 691 in all, 680 under 10m, 4 from 10 to 25, 1 from 25 to 35, 2 from 35 to 55, 0 from 55 to 65, 0 over 65, 4 lunch.
+- Merged absences in the credit window: a maximal run of =away=, =asleep=, =off= and =unevidenced= between two =present= intervals on the same day, =downtime= breaking the run.
+
+| Week | Under 10 | 10 to 25 | 25 to 35 | 35 to 55 | 55 to 65 | Over 65 (queued) | Lunch |
+|---|---|---|---|---|---|---|---|
+| W44 | 7 | 4 | 0 | 0 | 0 | 1 | 2 |
+| W45 | 22 | 8 | 3 | 1 | 0 | 2 | 5 |
+| W46 | 14 | 13 | 0 | 0 | 0 | 1 | 5 |
+| W47 | 24 | 7 | 3 | 0 | 0 | 2 | 5 |
+| W48 | 19 | 8 | 2 | 5 | 0 | 0 | 5 |
+| W49 | 18 | 4 | 4 | 2 | 0 | 0 | 4 |
+| W50 | 27 | 3 | 3 | 1 | 0 | 1 | 4 |
+| W51 | 8 | 2 | 2 | 2 | 0 | 2 | 3 |
+| Total | 139 | 49 | 17 | 11 | 0 | 9 | 33 |
+
+- Short-logon starts (the first presence of the day after 07:00, then an absence of over 30 minutes beginning before 09:00): 0 with the first presence under 2, 5, 10 or 15 minutes.
+
+*Decided after review:*
+1. The lifetime opening: a =[balance]= table with =opening_date= and a signed =opening=; on the work laptop =opening_date = 2026-10-29= and =opening = "+0h00m"=, in the user's =config.toml= only.
+2. Inferred presence credits: 210 minutes against 13380 observed over the span, about 1.5 % of present time. The section 18 row on restart strictness closes with it.
+3. All presence on a working day outside 07:00 to 19:00, the night window included, makes one queue entry per day and credits only on a "work" answer. From 29 October that is 11 working days, with 1200 minutes after 19:00 (1256 with 28 October), 387 in the night window and 15 before 07:00. The draft's rule (ask about the night window only, never about 19:00 to 22:00) would have left most of those minutes uncredited without a question. Weekend presence credits nothing and is not asked about.
+4. Classification runs on merged absences, not on raw =away= intervals: the laptop sleeps about 31 s after a lock, so 680 of the 691 raw intervals are under 10 minutes and the absence itself is the run around them.
+5. No short-logon rule; the section 18 row closes as "not observed in prod". The 28 October 07:01 case was in the dev ledger, written before prod ran phase 3.
+
+*Observed:*
+- No working day in the span lacks presence, so the ledger shows no leave day to test the calendar against yet.
+- The queue stays small under these rules: 9 merged absences over 65 minutes in seven weeks, downtime while unlocked on 2 days (89 minutes), and 11 days with presence outside the window.
+- Lunch was found on 33 of 37 working days by the first-overlap rule.
+- In the step 0 discussion the days with presence after 19:00 were first given as 9; the table gives 11, 10 of them from 29 October. The decision above uses the table.
+
+*Carried over:*
+- Step 1, the spec amendments, with these decisions folded into the roadmap and =docs/phase-4-prompt.md= written with them. Not committed, awaiting review.
 
 ** 2026-11-09, phase 3 closed: review and spec drift
 

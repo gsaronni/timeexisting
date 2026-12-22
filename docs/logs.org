@@ -19,7 +19,7 @@ Phase boundaries are git tags: =phase-0=, =phase-1=, and so on. =git log --oneli
 | 1 | complete | =phase-1= | prompt at =docs/phase-1-prompt.md= |
 | 2 | complete | =phase-2= | prompt at =docs/phase-2-prompt.md= |
 | 3 | complete | =phase-3= | prompt at =docs/phase-3-prompt.md=; tagged at v0.3.0, post-tag releases v0.3.1 to v0.3.3; closed 9 November 2026 |
-| 4 | in progress | | prompt at =docs/phase-4-prompt.md=; step 0 done 17 December 2026 |
+| 4 | in progress | | prompt at =docs/phase-4-prompt.md=; steps 0 and 1 done 17 December 2026 |
 | 5 | | | |
 | 6 | | | |
 | 7 | | | |
@@ -27,6 +27,38 @@ Phase boundaries are git tags: =phase-0=, =phase-1=, and so on. =git log --oneli
 | 9 | | | |
 
 * Entries
+
+** 2026-12-17, phase 4 step 1: spec amendments
+
+*Asked:* step 1 of =docs/phase-4-prompt.md=, on =docs/phase-4-step-1=: fold the step 0 decisions into =docs/timeexisting-roadmap.org= and fix the stale section pointers in =CLAUDE.md=. No code, then stop for review.
+
+*Done:*
+- =CLAUDE.md=: the phase order is section 16 and the conventions section 19 (were 14 and 17).
+- Roadmap section 4: the credit clamp table and the one question per working day for presence outside the window; day flags as =dayflag= ledger events.
+- Section 7: merged absences, the rules with their band edges, inferred presence credits, the derived queue and its =classify= events.
+- Section 9: credited time defined, =projected_end=, the week and lifetime balances with the opening, leave in a balance, ={remaining_week}=.
+- Section 11: where =calendar.toml= lives and that it is optional. Section 15: the =[balance]= table. Section 16: the phase 4 row. Section 18: three rows closed (holiday exclusion, restart strictness, short-logon start).
+- Section 3: =te balance= and =te classify= in the subcommand list, each with a paragraph. Section 5: event vocabulary rows for =dayflag= and =classify=. Section 6: every interval carries its opening event id. Section 8: rule 3 names the exception for downtime while locked.
+- 1406 tests collected, 1404 passed and the 2 POSIX cases skipped on Windows, unchanged; =ruff format --check .= and =ruff check .= clean.
+
+*Decided after review:*
+The five choices below were accepted as written. The four questions first carried over from this step were settled on 18 December 2026 and written into the roadmap on this branch:
+- (a) =downtime= while the session was locked joins the merged absence and follows section 7: up to 65 minutes it is credited as a band, and over that the absence is queued. Section 7, with the section 8 and section 9 cross-references.
+- (b) Until =te edit= exists, an =offsite= day credits the full daily target, like =ferie=. Sections 4 and 9.
+- (c) =te balance='s daily line shows the =afspadsering= debit, so live check 8 holds across it. Sections 3 and 9.
+- (d) Step 7 adds the opening event id to replay's =Interval=. Section 6.
+- The spec gaps of section 3 and section 5 were closed in the same round.
+
+*Filled in where the prompt was silent:*
+1. The packaged =[balance]= defaults are =opening_date = 2026-09-01=, the date section 9 already named, and =opening = "+0h00m"=. The loader rejects any key the defaults lack, so the table needs some default.
+2. Today's target in the week balance is the scheduled paid time elapsed so far. Counting the whole day's target from the morning would show a deficit of 7h24m on Monday before the first unlock, against live check 1.
+3. Shortfall in =projected_end= is the scheduled paid time already elapsed that is neither credited nor withheld.
+4. A paid leave day is neutral because its 7h24m credit meets a contractual 7h24m. =afspadsering= is neutral in the week balance and debits the lifetime balance.
+5. In ={remaining_week}=, coming holidays and paid leave count as already credited, and =fri= and =half-day= lower the weekly target.
+6. Written with the review's round, for the steps that build them: the =data= keys of =classify= (=ref= or =day=, and =class=) and the answer values =forgotten= and =not_work=; a probe-tick split keeps the id of the interval it was split from, as replay's spans already do.
+
+*Carried over:*
+- Step 7: an absence answered before the =eventlog= record that pairs with its opening boundary arrives would name the live event's id, and replay then keeps the record's id. Records lag by seconds and the queue asks only about finished absences of over 65 minutes, so it should not happen; a test should pin which id an answer names.
 
 ** 2026-12-17, phase 4 step 0: ledger evidence
 

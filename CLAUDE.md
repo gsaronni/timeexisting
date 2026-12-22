@@ -6,7 +6,7 @@ Personal work-time tracker. Python >= 3.14, src layout, console script `te`.
 ## Before touching code
 
 Read `docs/timeexisting-roadmap.org`. It is the specification. Section 3 is the architecture,
-section 4 the schedule model, section 14 the phase order, section 17 the conventions.
+section 4 the schedule model, section 16 the phase order, section 19 the conventions.
 Work only inside the phase you were asked for. Do not pull features forward.
 
 ## Non-negotiable

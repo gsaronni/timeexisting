@@ -49,7 +49,7 @@ def test_update_marks_an_inferred_start_on_the_day_panel(cfg):
 def test_run_passes_the_inferred_start_to_the_day_panel(cfg, monkeypatch):
     seen: list[bool] = []
 
-    def spy(*_positional, start_inferred=False):
+    def spy(*_positional, start_inferred=False, **_rest):
         seen.append(start_inferred)
         raise KeyboardInterrupt
 

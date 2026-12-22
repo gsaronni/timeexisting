@@ -11,6 +11,10 @@ def test_config_file_lives_under_config_dir():
     assert paths.config_file() == paths.config_dir() / "config.toml"
 
 
+def test_calendar_file_lives_beside_the_config_file():
+    assert paths.calendar_file() == paths.config_dir() / "calendar.toml"
+
+
 def test_ledger_and_logs_live_under_state_dir():
     assert paths.ledger_dir() == paths.state_dir() / "ledger"
     assert paths.log_dir() == paths.state_dir() / "logs"

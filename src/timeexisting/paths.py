@@ -20,6 +20,7 @@ CONFIG_DIR_ENV = "TIMEEXISTING_CONFIG_DIR"
 STATE_DIR_ENV = "TIMEEXISTING_STATE_DIR"
 
 CONFIG_FILENAME = "config.toml"
+CALENDAR_FILENAME = "calendar.toml"
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
 _WINDOWS_RESERVED = frozenset(
@@ -59,6 +60,10 @@ def config_dir() -> Path:
 
 def config_file() -> Path:
     return config_dir() / CONFIG_FILENAME
+
+
+def calendar_file() -> Path:
+    return config_dir() / CALENDAR_FILENAME
 
 
 def state_dir() -> Path:

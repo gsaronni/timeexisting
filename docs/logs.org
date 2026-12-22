@@ -19,7 +19,7 @@ Phase boundaries are git tags: =phase-0=, =phase-1=, and so on. =git log --oneli
 | 1 | complete | =phase-1= | prompt at =docs/phase-1-prompt.md= |
 | 2 | complete | =phase-2= | prompt at =docs/phase-2-prompt.md= |
 | 3 | complete | =phase-3= | prompt at =docs/phase-3-prompt.md=; tagged at v0.3.0, post-tag releases v0.3.1 to v0.3.3; closed 9 November 2026 |
-| 4 | in progress | | prompt at =docs/phase-4-prompt.md=; steps 0 and 1 done 17 December 2026 |
+| 4 | in progress | | prompt at =docs/phase-4-prompt.md=; steps 0 and 1 done 17 December 2026, step 2 on 22 December 2026 |
 | 5 | | | |
 | 6 | | | |
 | 7 | | | |
@@ -27,6 +27,40 @@ Phase boundaries are git tags: =phase-0=, =phase-1=, and so on. =git log --oneli
 | 9 | | | |
 
 * Entries
+
+** 2026-12-22, phase 4 step 2: the calendar
+
+*Asked:* step 2 of =docs/phase-4-prompt.md=, on =feat/phase-4-step-2=: a pure day-class resolver and a loader for =calendar.toml=, the base Danish holidays, =remaining_week='s =excluded= supplied from the calendar, and =examples/calendar.toml=. Then stop for review.
+
+*Done:*
+- =calendar/days.py=, pure and added to the architecture test: =DayClass=, =Entry=, =PartialDay=, =base_holidays(year)= and =Calendar= with =day_class=, =partial_day= and =excluded=.
+- =calendar/loader.py=: =load_calendar(daily_target)= reads =paths.calendar_file()=, beside =config.toml=. A missing file gives the base holidays. Every mistake is a =ConfigError= naming the file and the entry.
+- =cli.py=: the viewer loads the calendar after the config and before it spawns a collector; a bad file prints to stderr and exits 2. =app.run= and the week panel pass =excluded= on to =remaining_week=.
+- =examples/calendar.toml= with invented leave, the three employer days for 2026 and 2027 commented out.
+- Roadmap section 11: the file's format, its errors and the order in which a day's class is decided.
+- =helligdag= days, Monday to Friday, by the rule below:
+
+| Year | Base holidays | Of which on a weekday | With the three extras |
+|---|---|---|---|
+| 2026 | 10 | 7 | 10 |
+| 2027 | 10 | 6 | 8 (5 June 2027 is a Saturday) |
+
+- Store Bededag: absent from 2024 on in the installed =holidays= 0.106 and in 0.57, the floor in =pyproject.toml=, so the floor stays.
+- 1459 tests collected (1406 before), 1457 passed and the 2 POSIX cases skipped on Windows; =ruff format --check .= and =ruff check .= clean. The dashboard test was seen to fail with the week panel's =excluded= taken out.
+
+*Decided after review:*
+Choices 1, 3, 4 and 5 were confirmed as built. Choice 2 was changed: as first built, a leave range across an =[holidays.add]= day was an overlap error.
+1. A weekend is always =weekend=, even when a public holiday falls on it. Section 11 credits a =helligdag= 7h24m, and on a Saturday nothing offsets that: it would be an invented surplus.
+2. A holiday wins over leave, and a day in =[holidays.add]= does so exactly like a base holiday: with 24 and 31 December added, =ferie= from 21 to 31 December loads and those two days are =helligdag=. Overlaps within one leave table or between two stay an error. The prompt and section 11 say so now.
+3. A removed holiday may also carry leave. Removing a date that is no public holiday is an error.
+4. A partial day must be shorter than =contract.daily_target=.
+5. =--demo= and the collector do not read the calendar. =holidays= is imported only by the viewer's launch: import and first use took about half a second, and the viewer waits only 5 s for a collector it spawns.
+
+*Filled in with the review's change:* an added holiday of part of a day leaves the day =working=, so full leave on that day still makes it leave. With part-day leave on it, the holiday's hours count and the leave's do not. Two entries on one day within the holiday tables stay an error.
+
+*Carried over:*
+- Step 3: the day's plan does not know the calendar yet. On a holiday or leave day the dashboard still draws a working day and counts today in ={remaining_week}=; only later days are excluded.
+- Step 5: a later partial day still counts as a full day in ={remaining_week}=, because =excluded= is yes or no. The redefinition there takes its hours off.
 
 ** 2026-12-17, phase 4 step 1: spec amendments
 

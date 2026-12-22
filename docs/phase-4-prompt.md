@@ -57,7 +57,7 @@ Edit `docs/timeexisting-roadmap.org` and `CLAUDE.md` only. No code.
 
 `calendar/` gets a pure resolver and a thin loader.
 
-- Loader: reads `calendar.toml` with `tomllib` into frozen dataclasses. Tables `[holidays.add]`, `[holidays.remove]`, `[ferie]`, `[sygdom]`, `[afspadsering]`, `[fri]`. Values: a single date, a range `"2026-12-21..2026-12-23"`, or a partial day `{ date = "2026-12-04", hours = "3h42m" }`. Unknown keys and overlapping entries are an error, reported to stderr before any Rich surface, like the config.
+- Loader: reads `calendar.toml` with `tomllib` into frozen dataclasses. Tables `[holidays.add]`, `[holidays.remove]`, `[ferie]`, `[sygdom]`, `[afspadsering]`, `[fri]`. Values: a single date, a range `"2026-12-21..2026-12-23"`, or a partial day `{ date = "2026-12-04", hours = "3h42m" }`. Unknown keys and overlapping entries, within one leave table or between two, are an error, reported to stderr before any Rich surface, like the config. A day in `[holidays.add]` wins over leave exactly like a base holiday, so a range of leave may span it.
 - Base holidays from `holidays`, `DK`. Check the installed version produces no Store Bededag after 2023; pin the floor in `pyproject.toml` if it does not.
 - Pure `day_class(day) -> DayClass` (`working`, `weekend`, `helligdag`, `ferie`, `sygdom`, `afspadsering`, `fri`) and the partial-day hours.
 - `remaining_week` gets its `excluded` from the calendar. That closes the section 18 row.

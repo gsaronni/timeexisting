@@ -29,7 +29,7 @@ log lag, since it reads the ledger, never the session itself.
 
 import time
 from collections.abc import Callable, Sequence
-from datetime import datetime
+from datetime import date, datetime
 from datetime import time as day_time
 from functools import cache
 from zoneinfo import ZoneInfo
@@ -45,6 +45,7 @@ from timeexisting.domain.clock import Clock
 from timeexisting.domain.resolver import Resolved, resolve
 from timeexisting.domain.schedule import DayFlag, build_day
 from timeexisting.domain.timeline_view import CollectorState
+from timeexisting.domain.week import never_excluded
 from timeexisting.ledger.replay import IntervalType
 from timeexisting.ui.layout import build_layout
 from timeexisting.ui.panels import day, week, year
@@ -71,10 +72,16 @@ def _localize(now_utc: datetime) -> datetime:
 
 
 def _update(
-    layout: Layout, resolved: Resolved, cfg: Config, theme: Theme, *, start_inferred: bool = False
+    layout: Layout,
+    resolved: Resolved,
+    cfg: Config,
+    theme: Theme,
+    *,
+    start_inferred: bool = False,
+    excluded: Callable[[date], bool] = never_excluded,
 ) -> None:
     layout["main"]["left"]["year"].update(year.render(resolved.now, theme))
-    layout["main"]["left"]["week"].update(week.render(resolved, cfg, theme))
+    layout["main"]["left"]["week"].update(week.render(resolved, cfg, theme, excluded=excluded))
     layout["main"]["right"].update(day.render(resolved, theme, start_inferred=start_inferred))
 
 
@@ -145,9 +152,10 @@ def run(
     collector_state: Callable[[], CollectorState] | None = None,
     spawn_failed: bool = False,
     start_inferred: bool = False,
+    excluded: Callable[[date], bool] = never_excluded,
     keys: Poll | None = None,
 ) -> None:
-    """`collector_state` returns whether a collector runs and the derived state of this host's ledger; when it is itself `None` the footer carries no collector line. `spawn_failed` marks a collector the viewer tried to start that never took its lock. `start_inferred` says `start` was inferred (roadmap section 4), which the day panel shows. `keys` is the non-blocking key poll drained after every tick; `None` means the loop ends only on Ctrl+C."""
+    """`collector_state` returns whether a collector runs and the derived state of this host's ledger; when it is itself `None` the footer carries no collector line. `spawn_failed` marks a collector the viewer tried to start that never took its lock. `start_inferred` says `start` was inferred (roadmap section 4), which the day panel shows. `excluded` rejects the days the calendar rules out of the remaining week. `keys` is the non-blocking key poll drained after every tick; `None` means the loop ends only on Ctrl+C."""
     theme = load_theme()
     layout = build_layout(theme)
     console = console or Console()
@@ -172,7 +180,7 @@ def run(
                 now_local = _localize(clock.now())
                 plan = build_day(now_local.date(), start, flags, cfg)
                 resolved = resolve(now_local, plan)
-                _update(layout, resolved, cfg, theme, start_inferred=start_inferred)
+                _update(layout, resolved, cfg, theme, start_inferred=start_inferred, excluded=excluded)
                 time.sleep(interval)
                 if _quit_pressed(keys):
                     raise _Quit

@@ -11,7 +11,7 @@
 
 *Purpose of this file:* a specification an agent implements against, phase by phase. Sections 1 to 15 are settled constraints. Section 16 is the build order. Section 18 is the only part still open.
 
-*Last revised:* week 46, 9 November 2026 (phase 3 closed: spec brought in line with the code at v0.3.3; sections 2, 3, 8, 12 and 18).
+*Last revised:* week 51, 18 December 2026 (phase 4 step 1: the step 0 decisions and the review's decisions folded in ahead of the code; sections 3 to 9, 11, 15, 16 and 18).
 
 
 * 1. Purpose and Scope
@@ -91,7 +91,11 @@ The dashboard is not open all day. The collector must survive the terminal closi
 
 ** Subcommands
 
-=te= (viewer), =te collect=, =te collect status=, =te collect stop=, =te collect timeline=, =te config=, =te stats=, =te edit=, =te day=, =te demo=, =te content lint=.
+=te= (viewer), =te collect=, =te collect status=, =te collect stop=, =te collect timeline=, =te config=, =te balance=, =te classify=, =te stats=, =te edit=, =te day=, =te demo=, =te content lint=.
+
+=te balance= (phase 4) prints the week balance and the lifetime balance (section 9) as plain text, plus one line per day of the current week. An =afspadsering= day's line shows the debit it makes to the lifetime balance, so the lifetime balance always equals =balance.opening= plus the sum of the daily lines since =balance.opening_date=. It writes nothing.
+
+=te classify= (phase 4) walks the classification queue (section 7) oldest first, as =c= does on the dashboard, and appends one =classify= event per answer. It needs no dashboard and no running collector.
 
 =te collect timeline [--date YYYY-MM-DD] [--events]= is a read-only diagnostic: it replays the ledger and prints the day's typed intervals (section 6) in local time with type, confidence, source and duration, as plain text with no Rich live surface. With =--events= it also lists the day's ledger events below the intervals, so a lock during a sleep or an input after a wake, which change no interval, can still be checked against the log. It writes nothing and needs no running collector. The day's bounds are built in the configured zone, so a DST day is 23 or 25 hours long.
 
@@ -115,13 +119,15 @@ The dashboard is not open all day. The collector must survive the terminal closi
 
 ** Credit clamps
 
-Three independent clamps. None is the shift length. Exceeding 7h24m accrues normally; the daily target is a target, not a cutoff.
+Credit accrues by itself only inside the credit window, =credit.earliest= to =credit.latest=. The window is not the shift length. Exceeding 7h24m accrues normally; the daily target is a target, not a cutoff.
 
 | Clamp | Default | Effect |
 |---|---|---|
-| =earliest_credit= | 07:00 | Presence before this is displayed, never accrued |
-| =latest_credit= | 19:00 | Accrual stops regardless of presence |
-| =night_window= | 22:00 to 06:00 | Tagged =off_hours=, never accrued, asked about once |
+| =earliest_credit= | 07:00 | Presence before this is displayed, uncredited until answered |
+| =latest_credit= | 19:00 | Presence after this is displayed, uncredited until answered |
+| =night_window= | 22:00 to 06:00 | Tagged =off_hours=. It lies outside the credit window and follows the same rule, with no question of its own |
+
+All presence on a working day outside the credit window, the night window included, makes one queue entry for that day (section 7). The answer =work= credits that day's presence outside the window; any other answer leaves it uncredited and takes it off the queue. Weekend presence credits nothing and is not asked about.
 
 ** Start-time resolution
 
@@ -149,14 +155,16 @@ The lunch window keeps its place while it fits strictly inside the working windo
 
 ** Day flags
 
-A =dayflag= event modifies how the day is built. Set with =f= on the dashboard or =te day --flag <name>=. Flags append to the ledger like any event and supersede rather than overwrite.
+A day flag modifies how the day is built. It is a ledger event, =dayflag=, source =user=, written by =--flag <name>= on the command line or by =f= on the dashboard. Its =data= holds =flag=, the flag's name, and =day=, the local date it applies to (ISO 8601). Flags append like any event and supersede rather than overwrite: a later =dayflag= for the same day and flag wins, and one with =state= =off= in its =data= clears it.
+
+Replay collects the flags per local day and the schedule builder takes them from there, so a flag survives a viewer relaunch; =--flag= still applies at once. When the calendar (section 11) and a flag disagree about a day, the flag wins, because it was typed later and on purpose. Until phase 4 step 3 is built, =--flag= holds only for the launch it is given to and nothing is written.
 
 | Flag | Effect |
 |---|---|
 | =no-lunch= | Deduction drops to zero, =nominal_end= and sleep move 30m earlier |
 | =sick= | No target, no accrual, no sleep, credits 7h24m to the target |
 | =half-day= | Target 3h42m |
-| =offsite= | No presence expected; day reconstructed with =te edit day= |
+| =offsite= | No presence expected; credits the full daily target, like =ferie=, until =te edit day= (phase 7) can reconstruct the day |
 | =afspadsering= | Credits the target, debits the lifetime balance by hours taken |
 | =fri= | Agreed unpaid absence, target zero, balance neutral |
 
@@ -224,6 +232,8 @@ Event vocabulary:
 | =boot= | A shutdown or start boundary | =eventlog= (the boot records), =collector= (=boot_time()= in a gap the logs do not fully cover, section 8) | =detail=: the record (EventLog 6006 or Kernel-General 13 for shutdown, EventLog 6005 or Kernel-General 12 for start), or =boot_time=; =boot_kind=: =start= or =stop=, which replay reads instead of =detail= |
 | =input= | User input after a resume on an unlocked session | =eventlog= (a 507 wake reason), =win32= (=GetLastInputInfo=) | =detail=: the 507 reason, for =eventlog= |
 | =day_start= | A start the user typed or confirmed | =user= | =start=: the start as aware ISO 8601 UTC, rendered in local time by the viewer; =detail=: =flag= or =prompt= |
+| =dayflag= | A day flag set or cleared (section 4), phase 4 | =user= | =flag=: the flag's name as =--flag= spells it; =day=: the local date, ISO 8601; =state=: =off= to clear the flag, absent to set it |
+| =classify= | An answer to a queue entry (section 7), phase 4 | =user= | =ref=: the event id that opens the absence or =downtime= interval answered, or =day=: the local date, ISO 8601, for a day's presence outside the credit window; =class=: the answer, one of the manual classes for an absence, =work=, =away=, =reboot= or =forgotten= for =downtime=, =work= or =not_work= for presence outside the window |
 | =note= | Free text, or a structured diagnostic | =collector=, =manual= | see below |
 
 Sources added in phase 3: =wts= (a live session notification), =probe= (a =SessionFlags= reconciliation or the startup probe), =power= (a live power broadcast), =clock= (a clock-jump inference with no covering log record), =logon= (the session logon time), =user= (a start the user typed or confirmed). =eventlog= covers both the System log and =Microsoft-Windows-Winlogon/Operational=; =win32= keeps its phase 2 meaning. The change is additive: phase 2 shards stay valid at schema version 1 without migration.
@@ -293,7 +303,7 @@ Replay emits non-overlapping intervals:
 | =unevidenced= | Awake and unlocked with no evidence yet: a resume on an unlocked session before any input |
 | =downtime= | Collector not observing. State unknown, never rendered as presence or absence |
 
-Every interval carries =confidence= (=observed= or =inferred=) from its boundary events, except that a =collector_stop= closing an interval never makes it =inferred= (section 8), and neither does a boundary from a clock jump on its awake side: the =clock= =suspend= sits on the last tick before the jump and does not make the interval it closes =inferred=, the =clock= =resume= sits on the first tick after it and does not make the interval it opens =inferred=, and the =asleep= interval between them is =inferred=. A phase 2 =suspended= and =resumed= pair is read the same way. An =eventlog= partner still moves the boundary to the logged time. An interval inside a reconstructed or folded gap is =inferred=. A probe transition sits on the first of two disagreeing ticks, so the real change lies in the tick before it: that tick is split off the interval the probe closes as =inferred=, and the rest keeps its confidence. A session fact that rests on an inference, a probe transition or a known session carried through a fold, keeps the present, away and unevidenced intervals built on it =inferred= across collector starts and sleeps until an observed transition replaces it: a start carries no confidence into a session it did not observe, while a session fact from a record inside a covered gap is observed and the run after it reads so. Adjacent intervals of the same type and confidence merge. Zero-length intervals are dropped. Intervals are stored and derived in UTC and split at local midnight only for day views, never in storage. A DST change (25 October 2026) moves no stored timestamp.
+Every interval carries =confidence= (=observed= or =inferred=) from its boundary events, except that a =collector_stop= closing an interval never makes it =inferred= (section 8), and neither does a boundary from a clock jump on its awake side: the =clock= =suspend= sits on the last tick before the jump and does not make the interval it closes =inferred=, the =clock= =resume= sits on the first tick after it and does not make the interval it opens =inferred=, and the =asleep= interval between them is =inferred=. A phase 2 =suspended= and =resumed= pair is read the same way. An =eventlog= partner still moves the boundary to the logged time. An interval inside a reconstructed or folded gap is =inferred=. A probe transition sits on the first of two disagreeing ticks, so the real change lies in the tick before it: that tick is split off the interval the probe closes as =inferred=, and the rest keeps its confidence. A session fact that rests on an inference, a probe transition or a known session carried through a fold, keeps the present, away and unevidenced intervals built on it =inferred= across collector starts and sleeps until an observed transition replaces it: a start carries no confidence into a session it did not observe, while a session fact from a record inside a covered gap is observed and the run after it reads so. Every interval also carries the id of the event behind its opening boundary, which a =classify= event names (section 7); from phase 4. A boundary paired with an =eventlog= record carries the id of the event replay kept for it, and a tick split off at a probe boundary carries the id of the interval it was split from. Adjacent intervals of the same type and confidence merge, keeping the first one's id. Zero-length intervals are dropped. Intervals are stored and derived in UTC and split at local midnight only for day views, never in storage. A DST change (25 October 2026) moves no stored timestamp.
 
 Legacy days. Phase 2 shards carry no lock, unlock, suspend or resume events and replay reads them without error. A legacy =collector_stop= with reason =suspended= followed by =collector_start= with reason =resumed= is read as an inferred =suspend= and =resume=. Legacy collector liveness with no session events becomes =unevidenced=, never =present=.
 
@@ -352,21 +362,48 @@ Backends are a registry probed at startup, and Windows-only modules are imported
 
 * 7. Absence Classification
 
-Since every absence except lunch is paid, classification never changes a number. It changes the colour of a bar in stats and nothing else. Consequently almost nothing is asked.
+Every absence except the lunch deduction is paid, so classifying an absence never changes a number. It changes the colour of a bar in stats and nothing else. Only two answers affect arithmetic: the one for =downtime= while unlocked and the one for presence outside the credit window. Consequently almost nothing is asked.
+
+** Merged absences
+
+The rules run on merged absences, not on raw =away= intervals. A lock is followed by sleep within about 31 seconds on the work laptop, so one absence is several intervals of the typed timeline (section 6): at phase 4 step 0, 680 of 691 raw =away= intervals in the credit window were under 10 minutes.
+
+An absence is a maximal run of =away=, =asleep=, =off= and =unevidenced= intervals between two =present= intervals on the same local day, clipped to the credit window. =downtime= while the session was locked joins the run like the rest: it is classified and paid with its absence, so up to 65 minutes it is credited as a band of the table below, and over that the absence is queued. =downtime= while the session was unlocked breaks the run and is classified on its own. Locked or unlocked is the state left by the last =lock=, =unlock= or boot start before the =downtime=. An =unevidenced= stretch inside a merged absence is paid like the rest of it. Time before the day's first =present= interval or after its last is not an absence.
+
+** Rules
 
 | Gap | Class | Prompt |
 |---|---|---|
 | under 10m | =micro=, discarded | Never |
-| 10m to 25m | =break= | Never |
-| 25m to 35m | =meeting= | Never |
-| 35m to 55m | =break_long= | Never |
-| 55m to 65m | =meeting= | Never |
-| 10m+, first to overlap 11:00 to 11:30 | =lunch= | Never |
-| over 65m, not lunch | =unknown= | Queued |
-| Collector downtime while unlocked | =unknown=, unaccrued | Queued, the only one that affects arithmetic |
-| Off-hours presence | =off_hours= | Queued, one-shot: was it work? |
+| 10m to under 25m | =break= | Never |
+| 25m to under 35m | =meeting= | Never |
+| 35m to under 55m | =break_long= | Never |
+| 55m to 65m, both included | =meeting= | Never |
+| =lunch.min_minutes= (10m) or more, first to overlap 11:00 to 11:30 | =lunch= | Never |
+| over 65m (=absence.ask_above=), not lunch | =unknown=, paid | Queued |
+| Collector downtime while unlocked | =unknown=, uncredited until answered | Queued, affects arithmetic |
+| Presence outside the credit window on a working day | =off_hours=, uncredited until answered | Queued once per day, affects arithmetic: was it work? |
 
-The queue is non-blocking, retained indefinitely, and shown as a single count. =c= classifies the whole queue at once. Manual classes: =meeting=, =leisure=, =errand=, =food=, =offsite=, =unknown=.
+Lunch is tested first, so a long absence that qualifies as lunch is never queued. Each band includes its lower bound; exactly 65 minutes is still =meeting=, and only over 65 is =unknown=.
+
+Inferred presence credits like observed presence. It is reconstructed from the System and Winlogon logs or carried across a restart shorter than =absence.micro_max= (section 8), which is not invention; the viewer still renders it differently. Only =downtime= while unlocked is withheld. At step 0 inferred presence was 210 minutes against 13380 observed over seven weeks.
+
+** The queue
+
+The queue is derived by replay, never stored. It holds every =unknown= absence, every =downtime= while unlocked and one entry per working day with presence outside the credit window, each until it is answered. It is non-blocking, retained indefinitely, and shown as a single count.
+
+=c= walks the whole queue, oldest first, and =te classify= does the same without the dashboard. Each answer appends one =classify= event, source =user=; only the answers are stored. A =classify= event overrides the rule for what it names:
+
+- For an absence or a =downtime= interval, =data= names the event id of the start boundary, which for a merged absence is its first interval's.
+- For presence outside the credit window, =data= names the local day.
+
+| Entry | Answers | Credited |
+|---|---|---|
+| Absence over 65m | =meeting=, =leisure=, =errand=, =food=, =offsite=, =unknown= | Always, whatever the answer |
+| Downtime while unlocked | The section 8 prompt: work, away, reboot, no longer remember | Only on work |
+| Presence outside the credit window | Work, or not work | Only on work |
+
+"No longer remember" is an answer: the time stays uncredited and the entry leaves the queue.
 
 
 * 8. Recovery
@@ -420,7 +457,7 @@ Downtime, only where neither log covers. For the stretches the backfill cannot c
 
 1. The collector's =boot= from =boot_time()= falls inside the stretch (written by the collector, above). *Machine was off.* Mark the stretch =off= up to it, then =away= from it until an =unlock=, as after any boot start; all =inferred=. Only the collector's line triggers this rule: an =eventlog= boot record in an uncovered gap does not.
 2. The stretch is shorter than =absence.micro_max=. *Collector restarted.* Fold: the state before the stretch carries through it, =inferred=, and a known session carried through stays =inferred= after the restart until an observed transition replaces it.
-3. Otherwise. *Collector downtime.* Leave it as =downtime=. Phase 4 queues downtime while unlocked as =unknown=, *excluded from accrual until answered*. Unobserved time is not credited.
+3. Otherwise. *Collector downtime.* Leave it as =downtime=. Phase 4 queues downtime while unlocked as =unknown=, *excluded from accrual until answered*. Unobserved time is not credited, with one exception: downtime while locked between two presence intervals is part of a merged absence and paid with it (section 7).
 
 The prompt for downtime, non-blocking, drained on =c= (phase 4):
 
@@ -432,6 +469,22 @@ The prompt for downtime, non-blocking, drained on =c= (phase 4):
 
 * 9. Flex Accounting
 
+** Credited time
+
+Credited time is derived per local day from the typed timeline (section 6), never from the schedule and never stored. On a working day it is the sum of:
+
+- =present= time inside the credit window, observed and inferred alike;
+- every merged absence of section 7, whatever its class, =downtime= while locked inside it included;
+- =downtime= while unlocked, answered =work=;
+- presence outside the credit window, when the day's answer is =work=;
+- the hours of a partial leave day (section 11);
+
+minus the lunch deduction, once, if the day reached the lunch window, and not at all under =no-lunch=.
+
+A day's credit is reported in four figures: credited; the inferred part of credited; withheld, the =downtime= while unlocked still unanswered; and off-hours, the presence outside the credit window that is unanswered or was answered as not work. A full leave day credits by its class (section 11) and a flagged day by its flag (section 4). A weekend credits nothing and shows its presence as off-hours.
+
+The governing rule of section 8 applies here: the tracker may lose credit but never invents it.
+
 ** Lunch
 
 Deduction fixed at 30m. Observed start, end and duration are recorded and shown as commentary only.
@@ -442,7 +495,7 @@ Lunch  11:04 -> 11:52   deducted 30m   (actual 48m, 18m the ledger is generously
 
 ** End-time drift
 
-=nominal_end= never moves. =projected_end= accounts for unaccrued gaps and does. Both are shown; the target is annotated, never relocated.
+=nominal_end= never moves. =projected_end= does: it is =nominal_end= plus the day's withheld time plus any shortfall, the scheduled paid time already elapsed that is neither credited nor withheld. Answering a withheld =downtime= with =work= brings it back; any other answer turns the withheld time into shortfall and leaves =projected_end= where it was. Both ends are shown; the target is annotated, never relocated. Drift is =projected_end= minus =nominal_end=.
 
 | Drift past nominal | Colour |
 |---|---|
@@ -454,12 +507,18 @@ Lunch  11:04 -> 11:52   deducted 30m   (actual 48m, 18m the ledger is generously
 
 Two figures, each rendered as a label plus =hh:mm:ss=. Labels: =deficit=, =surplus=, =level= (exact zero, one dedicated message).
 
-- *Week balance.* ISO week, Monday reset. Accrued minus target for elapsed working days.
-- *Lifetime balance.* From 1 September 2026, carried indefinitely, never reset, never capped. The headline number. Paid leave credits full days, so it measures position against contractual expectation, not hours owed.
+- *Week balance.* ISO week, Monday reset. Credited minus target for elapsed working days. Today counts up to =now= on both sides: its target is the scheduled paid time elapsed so far, so Monday morning before the first unlock is =level=.
+- *Lifetime balance.* =balance.opening= plus the balance of every day from =balance.opening_date= (section 15), carried indefinitely, never reset, never capped. The headline number. Paid leave credits full days, so it measures position against contractual expectation, not hours owed.
+
+The opening. Phase 2 days replay as =unevidenced= and would credit nothing, a false deficit of weeks, so the lifetime balance starts where the ledger can be trusted: =opening_date= is the first day from which every working day has observed presence and no legacy shape, and =opening= is the signed duration the user states for everything before it. Days before =opening_date= are never derived, in either balance.
+
+Leave in a balance. A leave day that credits 7h24m does so against the contractual 7h24m of that day, so it is neutral; "no target" in section 4 means that no work is scheduled, not that the credit is surplus. =offsite= credits the full daily target like =ferie= until =te edit day= exists (phase 7). =fri= has neither target nor credit. =afspadsering= is neutral in the week balance and debits the lifetime balance by the hours taken; =te balance= shows that debit on the day's line (section 3).
+
+={remaining_week}= is the weekly target minus credited time. A holiday or paid leave day still to come in the week counts as already credited, and =fri= and =half-day= lower the weekly target by what they take off their day, so a day off is never counted as work left to do.
 
 ** Recovery estimate
 
-When the week balance is negative: =deficit / remaining_working_days=, shown as minutes per day. Suppressed on Friday afternoon.
+When the week balance is negative: =deficit / remaining_working_days=, shown as minutes per day, with holidays and leave from the calendar not counted as remaining days. Suppressed on Friday afternoon.
 
 ** Leaving early
 
@@ -491,7 +550,7 @@ Sleep initiated by the user or by the idle policy needs no handling. The collect
 
 * 11. Calendar
 
-=calendar.toml=, human-owned. Base public holidays from the =holidays= package, locale =DK=, pinned recent: Store Bededag was abolished in 2024 and older releases produce a phantom April holiday.
+=calendar.toml=, human-owned, beside =config.toml= in the platform config directory (section 5), so =TIMEEXISTING_CONFIG_DIR= moves both. It is optional: a missing file means the base holidays only. It is never committed; =examples/calendar.toml= holds invented entries. Base public holidays from the =holidays= package, locale =DK=, pinned recent: Store Bededag was abolished in 2024 and older releases produce a phantom April holiday.
 
 An employer may observe extra non-working days, for example 5 June, 24 and 31 December. These go in =[holidays.add]=.
 
@@ -615,6 +674,10 @@ ask_above         = "65m"
 green_max = "30m"
 amber_max = "50m"
 
+[balance]
+opening_date = 2026-09-01
+opening      = "+0h00m"
+
 [collector]
 tick = "30s"
 poll = "30s"
@@ -636,6 +699,8 @@ default = "fun"
 hosts   = { "EXAMPLE-HOST" = "work" }
 #+end_src
 
+=[balance]= arrives in phase 4 and opens the lifetime balance (section 9). =opening_date= is a TOML date, the first day the ledger is trusted. =opening= is a signed duration, such as ="+1h30m"= or ="-0h45m"=, read by a parser of its own because every other duration takes no sign. The values above are the packaged defaults; a user's own values live in their =config.toml=, never in a committed file.
+
 Plus the =[power]= table from section 10. Read with =tomllib= into frozen dataclasses. Unknown keys are an error. A config error prints to stderr and exits before any Rich surface exists. The program never rewrites config.
 
 
@@ -649,7 +714,7 @@ Each phase is one implementation session and leaves the program working. No phas
 | 1 | Config, schedule builder, resolver, =--at= and =--speed=, new hours, day flags | Working tracker, no ledger |
 | 2 | Collector, checkpoint tick, clock-jump suspend inference, shards, replay, lockfile, platform dirs, logging, startup script, control handler | Persistence |
 | 3 | Lock and unlock detection (WTS, Winlogon/Operational, probe), sleep and wake detection (power broadcasts, System log), clock jump reconciled against the System log, recovery and backfill after an unclean stop, presence on user evidence, typed timeline in replay, day start detection with a persisted typed start, =te collect timeline=. Windows only, never elevated; no absence classes, balances, calendar or power actions | Absences are real |
-| 4 | Flex balances, calendar, leave, drift, recovery estimate, classification rules and queue | The 37h answer |
+| 4 | Calendar of holidays and leave, day flags persisted in the ledger, credited time derived from the typed timeline, week and lifetime balances, =projected_end= and drift, recovery estimate, classification rules on merged absences, the classification queue with =c= and the downtime prompt, =f= and =r=, =te balance= and =te classify=. No power actions, countdown, =z= or Teams (phase 5), no stats (phase 6), no =te edit= (phase 7) | The 37h answer |
 | 5 | Power module, countdown, postponement, =z=, hibernation check | The original purpose |
 | 6 | =te stats=, histograms, =s= key | The Fabric-shaped part |
 | 7 | =te edit= | Corrections without hand-editing |
@@ -680,10 +745,10 @@ Corrections are appended, never rewritten in place. A correction is a =void= or 
 | Hostnames and profiles for the gaming rig and the Fedora box | Self-answerable, fill =[profiles.hosts]= |
 | Old GitHub repository holding the 600-line version | Archive it |
 | Fedora D-Bus backend (=org.gnome.ScreenSaver.ActiveChanged=, =org.freedesktop.login1.PrepareForSleep=) | Deferred: cannot be live-checked on the work laptop. The backend registry leaves room for it. Issue #28 (systemd's SIGTERM at shutdown recorded as a deliberate =signal= stop, section 8) is resolved in the same Linux session |
-| Holiday exclusion in ={remaining_week}= | Waiting for phase 4 (calendar) |
+| Holiday exclusion in ={remaining_week}= | Closed 17 December 2026: the calendar supplies the excluded days (sections 9 and 11), built in phase 4 |
 | Ledger backup | Undecided: destination and mechanism |
-| Restart strictness: after a clean stop or a crash, presence stays =inferred= until the next event log lock or unlock (seen daily as an =(inferred)= window start; 53 minutes after the 27 October 2026 restart) | Safe under the governing rule of section 8. Revisit in phase 4, where inferred time starts to cost credit |
-| A short logon before the commute is taken as the day's start by rule 2 (07:01, 42 s, 28 October 2026) | Revisit with phase 4's classification rules |
+| Restart strictness: after a clean stop or a crash, presence stays =inferred= until the next event log lock or unlock (seen daily as an =(inferred)= window start; 53 minutes after the 27 October 2026 restart) | Closed 17 December 2026: inferred presence credits (section 7), so the strictness costs nothing |
+| A short logon before the commute is taken as the day's start by rule 2 (07:01, 42 s, 28 October 2026) | Closed 17 December 2026: not observed in prod, no rule. The 28 October case was in the dev ledger |
 | No warning when the window's end passes =credit.latest=; an evening shift needs =credit.latest= and the night window moved | Phase 5 |
 | The viewer is silent while it waits for a spawned collector's backfill (up to 10 s) or a running collector's next tick (about 30 s) | A pack line in phase 8 |
 | The placeholder packs (grimdark/da, hygge/en, tau/en) lack the key skeleton of section 14 and a key-parity test | Phase 9 |

@@ -19,7 +19,7 @@ Phase boundaries are git tags: =phase-0=, =phase-1=, and so on. =git log --oneli
 | 1 | complete | =phase-1= | prompt at =docs/phase-1-prompt.md= |
 | 2 | complete | =phase-2= | prompt at =docs/phase-2-prompt.md= |
 | 3 | complete | =phase-3= | prompt at =docs/phase-3-prompt.md=; tagged at v0.3.0, post-tag releases v0.3.1 to v0.3.3; closed 9 November 2026 |
-| 4 | in progress | | prompt at =docs/phase-4-prompt.md=; steps 0 and 1 done 17 December 2026, step 2 on 22 December 2026 |
+| 4 | in progress | | prompt at =docs/phase-4-prompt.md=; steps 0 and 1 done 17 December 2026, steps 2 and 3 on 22 December 2026 |
 | 5 | | | |
 | 6 | | | |
 | 7 | | | |
@@ -27,6 +27,40 @@ Phase boundaries are git tags: =phase-0=, =phase-1=, and so on. =git log --oneli
 | 9 | | | |
 
 * Entries
+
+** 2026-12-22, phase 4 step 3: day flags in the ledger
+
+*Asked:* step 3 of =docs/phase-4-prompt.md=, on =feat/phase-4-step-3=: =--flag= writes a =dayflag= event, replay collects the flags per local day, the schedule builder takes them from there, and a flag wins over the calendar. With it the item carried over from step 2: today's plan uses the calendar. The =f= key stays in step 9. Then stop for review.
+
+*Done:*
+- =ledger/replay.py=: =Timeline.flagged_days=, the flags left set per local day and host. The latest event for a day and flag wins, =state= =off= clears it, and a flag replaces the older ones of its group (=schedule.with_flag=); an event that does not read is ignored. Intervals, runs and gaps are untouched.
+- =domain/schedule.py=: =build_day= takes what the calendar takes off the day (=DayOff=, from the new =Calendar.day_off=) and applies the precedence. =is_day_off= answers before the day has a start.
+- =cli.py=: =--flag= writes one =dayflag= per flag the day does not hold yet, and =--flag none= one with =state= =off= per flag it holds; under =--at= the day's flags are read and nothing is written. A ledger that cannot be read or written loses the record, not the flag.
+- =ui/app.py=: flags and calendar are looked up by date on every tick. Before, a dashboard left open past midnight carried today's flags into the next day.
+- On a holiday or a leave day, and under a flag for the whole day, =te= no longer asks for a start.
+- The panels name a weekday off by its reason (public holiday, on leave, sick day, compensatory leave, unpaid leave, offsite) instead of calling it a weekend: six new pack lines.
+- =te collect timeline --events= shows the flag of a =dayflag= event.
+- Roadmap section 4: the precedence per flag, and the shape of a calendar day off.
+- 1537 tests collected (1459 before), 1535 passed and the 2 POSIX cases skipped on Windows; =ruff format --check .= and =ruff check .= clean. The new tests were seen to fail before the code, in both rounds. Thirteen faults put into a copy of the package, one at a time, were each caught: six in the first round, seven after the review.
+- Figures to check, start 08:30: =half-day= gives a target of 3h42m and a window to 12:42; a partial leave of 2h gives 5h24m and a window to 14:24.
+
+*Decided after review:*
+Choices 1 and 2 were confirmed as built. Choice 3 was changed: as first built, a fixed order decided between two whole-day flags, whichever was typed last. =--flag none= was added.
+1. =half-day= turns a holiday or a full leave day into a working day of 3h42m, and replaces the hours of a partial leave day. A weekend stays a weekend.
+2. =no-lunch= speaks about the lunch only, so a day off stays off under it.
+3. =sick=, =offsite=, =afspadsering=, =fri= and =half-day= are one group, and the newest of them for the day counts, so a mistyped flag is corrected by typing the right one. =no-lunch= stays separate and combines with =half-day=.
+4. =--flag none= clears every flag of today with =dayflag= events of =state= =off=, and writes nothing when there are none.
+
+*Filled in with the review's change:*
+- A replaced flag does not come back when the newer one is cleared: =sick=, then =half-day=, then =half-day= cleared leaves no flag.
+- Several =--flag= on one command line apply in the order typed, =none= included, and only the difference from what the day holds is written.
+- Under =--at=, =--flag none= shows the day without its flags and writes nothing.
+
+*Filled in where the prompt was silent:* flags are kept per host, like the day's start; the viewer reads its own shard.
+
+*Carried over:*
+- The =f= key (step 9) follows the same group, and its chooser needs a way to clear, like =none=.
+- Release: the README still describes =--flag= as holding for one launch and the day's start as the viewer's only write. Both change with v0.4.0, which also needs =none=.
 
 ** 2026-12-22, phase 4 step 2: the calendar
 

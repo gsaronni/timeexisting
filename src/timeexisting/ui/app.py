@@ -16,7 +16,9 @@ the loop ends only on Ctrl+C.
 
 Each tick builds the day's `DayPlan` from the (already-localized) date and
 resolves it against the (already-localized) instant, so `Resolved.now` is
-directly usable by the panels without further conversion.
+directly usable by the panels without further conversion. The day's flags and
+what the calendar takes off it are looked up by that date too, so a dashboard
+left open past midnight carries neither into the next day.
 
 The footer's second line reports the collector and the derived state of
 this host's ledger: present, away, asleep, unevidenced, or not observing,
@@ -28,7 +30,7 @@ log lag, since it reads the ledger, never the session itself.
 """
 
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime
 from datetime import time as day_time
 from functools import cache
@@ -43,7 +45,7 @@ from timeexisting.config.models import Config
 from timeexisting.content.phrases import pick
 from timeexisting.domain.clock import Clock
 from timeexisting.domain.resolver import Resolved, resolve
-from timeexisting.domain.schedule import DayFlag, build_day
+from timeexisting.domain.schedule import DayFlag, DayOff, build_day
 from timeexisting.domain.timeline_view import CollectorState
 from timeexisting.domain.week import never_excluded
 from timeexisting.ledger.replay import IntervalType
@@ -140,11 +142,15 @@ def _footer(text: str, collector: Text | None, theme: Theme) -> Text:
     return footer
 
 
+def _nothing_off(_day: date) -> None:
+    return None
+
+
 def run(
     clock: Clock,
     cfg: Config,
     start: day_time,
-    flags: frozenset[DayFlag],
+    flags: Mapping[date, frozenset[DayFlag]],
     *,
     refresh_hz: float = 1.0,
     label: str = "",
@@ -153,9 +159,10 @@ def run(
     spawn_failed: bool = False,
     start_inferred: bool = False,
     excluded: Callable[[date], bool] = never_excluded,
+    day_off: Callable[[date], DayOff | None] = _nothing_off,
     keys: Poll | None = None,
 ) -> None:
-    """`collector_state` returns whether a collector runs and the derived state of this host's ledger; when it is itself `None` the footer carries no collector line. `spawn_failed` marks a collector the viewer tried to start that never took its lock. `start_inferred` says `start` was inferred (roadmap section 4), which the day panel shows. `excluded` rejects the days the calendar rules out of the remaining week. `keys` is the non-blocking key poll drained after every tick; `None` means the loop ends only on Ctrl+C."""
+    """`flags` holds the day flags by local date; a day without an entry has none. `day_off` says what the calendar takes off a day (`Calendar.day_off`). `collector_state` returns whether a collector runs and the derived state of this host's ledger; when it is itself `None` the footer carries no collector line. `spawn_failed` marks a collector the viewer tried to start that never took its lock. `start_inferred` says `start` was inferred (roadmap section 4), which the day panel shows. `excluded` rejects the days the calendar rules out of the remaining week. `keys` is the non-blocking key poll drained after every tick; `None` means the loop ends only on Ctrl+C."""
     theme = load_theme()
     layout = build_layout(theme)
     console = console or Console()
@@ -178,7 +185,8 @@ def run(
                     collector = _collector_line(state, spawn_failed, theme)
                 layout["footer"].update(_footer(footer_text, collector, theme))
                 now_local = _localize(clock.now())
-                plan = build_day(now_local.date(), start, flags, cfg)
+                today = now_local.date()
+                plan = build_day(today, start, flags.get(today, frozenset()), cfg, day_off(today))
                 resolved = resolve(now_local, plan)
                 _update(layout, resolved, cfg, theme, start_inferred=start_inferred, excluded=excluded)
                 time.sleep(interval)

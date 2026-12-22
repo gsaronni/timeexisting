@@ -1,8 +1,12 @@
-"""Builds a day's segments from its start time, flags and configuration.
+"""Builds a day's segments from its start time, flags, configuration and what the calendar takes off it.
 
-Pure: `(day, start, flags, cfg) -> DayPlan`. No clock, no I/O, no rich. There
-are no scheduled breaks in this model: lunch is the only interruption to
-working time, and only on a day that isn't flagged `no_lunch`.
+Pure: `(day, start, flags, cfg, off) -> DayPlan`. No clock, no I/O, no rich.
+There are no scheduled breaks in this model: lunch is the only interruption
+to working time, and only on a day that isn't flagged `no_lunch`.
+
+Where a flag and the calendar disagree about a day, the flag wins, because it
+was typed later and on purpose (roadmap section 4). `no_lunch` speaks about
+the lunch only, so it never disagrees: a day off stays off under it.
 
 The paid segments between `start` and `nominal_end` add up to `target` for
 every start, and the unpaid time between them is exactly `deduction`, so the
@@ -41,10 +45,35 @@ class DayFlag(StrEnum):
     AFSPADSERING = "afspadsering"
     FRI = "fri"
 
+    @property
+    def spelling(self) -> str:
+        """The flag as `--flag` and the ledger spell it, such as `half-day`."""
+        return self.value.replace("_", "-")
+
+
+FLAG_NAMES: dict[str, DayFlag] = {flag.spelling: flag for flag in DayFlag}
 
 # These flags replace the working-day shape outright with a single OFF_DAY
 # segment; `no_lunch` and `half_day` instead modify that shape.
-_OFF_DAY_FLAGS = frozenset({DayFlag.SICK, DayFlag.OFFSITE, DayFlag.AFSPADSERING, DayFlag.FRI})
+_OFF_DAY_FLAGS = (DayFlag.SICK, DayFlag.OFFSITE, DayFlag.AFSPADSERING, DayFlag.FRI)
+
+# Each of these says how much of the day is worked, so a day holds one at most.
+_EXCLUSIVE_FLAGS = frozenset({*_OFF_DAY_FLAGS, DayFlag.HALF_DAY})
+
+
+def with_flag(flags: frozenset[DayFlag], flag: DayFlag) -> frozenset[DayFlag]:
+    """`flags` with `flag` set after them. The newest of `sick`, `offsite`, `afspadsering`, `fri` and `half_day` replaces the others; `no_lunch` combines with any of them."""
+    if flag in _EXCLUSIVE_FLAGS:
+        flags = flags - _EXCLUSIVE_FLAGS
+    return flags | {flag}
+
+
+@dataclass(frozen=True, slots=True)
+class DayOff:
+    """What the calendar takes off a weekday: the whole day when `hours` is `None`, else that many hours of it. `label` is the class of the day, `ferie` for one."""
+
+    label: str
+    hours: timedelta | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,19 +117,44 @@ def _lunch(day: date, start: datetime, nominal_end: datetime, cfg: Config, zone:
     return Segment(lunch_start, lunch_start + length, Phase.LUNCH, "lunch", False)
 
 
-def build_day(day: date, start: time, flags: frozenset[DayFlag], cfg: Config) -> DayPlan:
+def _off_day_label(day: date, flags: frozenset[DayFlag], off: DayOff | None) -> str | None:
+    """Why no work is planned on `day` at all, or `None` when some is. A flag for the whole day comes first, then the weekend, then the calendar, which `half_day` overrules."""
+    flagged = next((flag for flag in _OFF_DAY_FLAGS if flag in flags), None)
+    if flagged is not None:
+        return flagged.value
+    if day.weekday() >= 5:
+        return "weekend"
+    if off is not None and off.hours is None and DayFlag.HALF_DAY not in flags:
+        return off.label
+    return None
+
+
+def is_day_off(day: date, flags: frozenset[DayFlag], off: DayOff | None) -> bool:
+    """Whether `build_day` plans no work on `day`, known before the day has a start."""
+    return _off_day_label(day, flags, off) is not None
+
+
+def _target(flags: frozenset[DayFlag], off: DayOff | None, cfg: Config) -> timedelta:
+    """The hours to work on a working day. `half_day` settles them whatever the calendar says; otherwise a partial day off takes its hours away."""
+    if DayFlag.HALF_DAY in flags:
+        return cfg.contract.daily_target / 2
+    if off is not None and off.hours is not None:
+        return cfg.contract.daily_target - off.hours
+    return cfg.contract.daily_target
+
+
+def build_day(
+    day: date, start: time, flags: frozenset[DayFlag], cfg: Config, off: DayOff | None = None
+) -> DayPlan:
+    """The plan of `day` from its `start`. `off` is what the calendar takes off it, `None` for nothing."""
     zone = ZoneInfo(cfg.display.timezone)
 
-    off_day_flag = next((flag for flag in flags if flag in _OFF_DAY_FLAGS), None)
-    if off_day_flag is not None:
-        return _off_day_plan(day, flags, off_day_flag.value, zone)
-    if day.weekday() >= 5:
-        return _off_day_plan(day, flags, "weekend", zone)
+    label = _off_day_label(day, flags, off)
+    if label is not None:
+        return _off_day_plan(day, flags, label, zone)
 
     no_lunch = DayFlag.NO_LUNCH in flags
-    half_day = DayFlag.HALF_DAY in flags
-
-    target = cfg.contract.daily_target / 2 if half_day else cfg.contract.daily_target
+    target = _target(flags, off, cfg)
     deduction = timedelta(0) if no_lunch else cfg.lunch.deduction
 
     start_dt = _at(day, start, zone)

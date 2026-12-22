@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from enum import Enum, StrEnum, auto
 
+from timeexisting.domain.schedule import FLAG_NAMES, DayFlag, with_flag
 from timeexisting.ledger.events import Confidence, Event, EventType, NoteKind, Source, order_key, tie_rank
 from timeexisting.presence.eventlog import BootKind
 
@@ -60,13 +61,23 @@ class Gap:
 
 
 @dataclass(frozen=True, slots=True)
+class FlaggedDay:
+    """The day flags set on one local day by `host`'s `dayflag` events (roadmap section 4), never empty."""
+
+    day: date
+    host: str
+    flags: frozenset[DayFlag]
+
+
+@dataclass(frozen=True, slots=True)
 class Timeline:
-    """Every event in `events.order_key` order, nothing collapsed, plus what is derived from them, each sorted by start then host: the typed `intervals`, and the collector's runs (`presences`) and the `gaps` between them. `presences` is collector liveness, not user presence; it feeds the start suggestion until the start resolution of roadmap section 4 replaces it."""
+    """Every event in `events.order_key` order, nothing collapsed, plus what is derived from them, each sorted by start then host: the typed `intervals`, and the collector's runs (`presences`) and the `gaps` between them. `presences` is collector liveness, not user presence; it feeds the start suggestion until the start resolution of roadmap section 4 replaces it. `flagged_days` holds the days with a flag set, by day then host."""
 
     events: tuple[Event, ...]
     intervals: tuple[Interval, ...]
     presences: tuple[Presence, ...]
     gaps: tuple[Gap, ...]
+    flagged_days: tuple[FlaggedDay, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -553,6 +564,29 @@ def day_view(intervals: Iterable[Interval], day: date, tz: tzinfo, now: datetime
     return tuple(clipped)
 
 
+_FLAG_OFF = "off"
+
+
+def _flagged_days(ordered: Iterable[Event]) -> tuple[FlaggedDay, ...]:
+    """The flags left set on each local day, from `dayflag` events in `order_key` order: the latest event for a host, day and flag wins, one whose `state` is `off` clears the flag, and a flag replaces those it excludes (`schedule.with_flag`), which do not come back when it is cleared. An event with an unknown flag, a `day` that is not an ISO date or any other `state` is ignored."""
+    days: dict[tuple[date, str], frozenset[DayFlag]] = {}
+    for event in ordered:
+        if event.event is not EventType.DAYFLAG:
+            continue
+        flag = FLAG_NAMES.get(event.data.get("flag", ""))
+        state = event.data.get("state")
+        try:
+            day = date.fromisoformat(event.data.get("day", ""))
+        except ValueError:
+            continue
+        if flag is None or state not in (None, _FLAG_OFF):
+            continue
+        key = (day, event.host)
+        held = days.get(key, frozenset())
+        days[key] = held - {flag} if state == _FLAG_OFF else with_flag(held, flag)
+    return tuple(FlaggedDay(*key, days[key]) for key in sorted(days) if days[key])
+
+
 @dataclass(slots=True)
 class _HostState:
     open_start: Event | None = None
@@ -624,4 +658,5 @@ def replay(
         intervals=tuple(sorted(intervals, key=lambda interval: (interval.start, interval.host))),
         presences=tuple(sorted(presences, key=lambda presence: (presence.start, presence.host))),
         gaps=tuple(sorted(gaps, key=lambda gap: (gap.start, gap.host))),
+        flagged_days=_flagged_days(ordered),
     )

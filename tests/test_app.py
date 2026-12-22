@@ -56,8 +56,8 @@ def test_run_passes_the_inferred_start_to_the_day_panel(cfg, monkeypatch):
     monkeypatch.setattr(app, "_update", spy)
     clock = FixedClock(datetime(2026, 9, 14, 10, 0, tzinfo=UTC))
     console = Console(file=StringIO(), force_terminal=True, width=80)
-    app.run(clock, cfg, time(8, 30), frozenset(), console=console, start_inferred=True)
-    app.run(clock, cfg, time(8, 30), frozenset(), console=console)
+    app.run(clock, cfg, time(8, 30), {}, console=console, start_inferred=True)
+    app.run(clock, cfg, time(8, 30), {}, console=console)
     assert seen == [True, False]
 
 
@@ -73,7 +73,7 @@ def test_run_exits_cleanly_on_keyboard_interrupt_without_sleeping_on_exit(cfg, m
 
     monkeypatch.setattr(app.time, "sleep", fake_sleep)
 
-    app.run(clock, cfg, time(8, 30), frozenset(), refresh_hz=1.0, console=console)
+    app.run(clock, cfg, time(8, 30), {}, refresh_hz=1.0, console=console)
 
     assert sleep_calls == [1.0]
     output = console.file.getvalue()
@@ -193,7 +193,7 @@ def _run_capturing_footers(cfg, monkeypatch, ticks, **kwargs):
     monkeypatch.setattr(app.time, "sleep", fake_sleep)
     clock = FixedClock(datetime(2026, 9, 14, 10, 0, tzinfo=UTC))
     console = Console(file=StringIO(), force_terminal=True, width=80)
-    app.run(clock, cfg, time(8, 30), frozenset(), console=console, **kwargs)
+    app.run(clock, cfg, time(8, 30), {}, console=console, **kwargs)
     return footers
 
 
@@ -228,7 +228,7 @@ def test_run_returns_on_q_without_an_interrupt(cfg, monkeypatch):
             pytest.fail("q did not stop the loop")
 
     monkeypatch.setattr(app.time, "sleep", fake_sleep)
-    app.run(clock, cfg, time(8, 30), frozenset(), console=console, keys=lambda: next(pressed, None))
+    app.run(clock, cfg, time(8, 30), {}, console=console, keys=lambda: next(pressed, None))
 
     assert sleep_calls == [1.0]
     output = console.file.getvalue()
@@ -249,7 +249,7 @@ def test_run_drains_every_pending_key_and_only_lowercase_q_quits(cfg, monkeypatc
             pytest.fail("q did not stop the loop")
 
     monkeypatch.setattr(app.time, "sleep", fake_sleep)
-    app.run(clock, cfg, time(8, 30), frozenset(), console=console, keys=lambda: next(pressed, None))
+    app.run(clock, cfg, time(8, 30), {}, console=console, keys=lambda: next(pressed, None))
 
     assert sleep_calls == [1.0, 1.0]
     assert phrases.pick("app.quit") in console.file.getvalue()

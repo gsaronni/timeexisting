@@ -62,7 +62,7 @@ def render(
     table.add_column("Value")
 
     if _is_off_day(resolved):
-        status = pick("week.weekend_status")
+        status = pick("week.weekend_status" if weekday >= 5 else "week.day_off_status")
     else:
         fraction = _week_progress(resolved, cfg)
         status = Beside(

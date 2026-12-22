@@ -9,6 +9,7 @@ import time as time_module
 from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
 from importlib.resources import files
+from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from timeexisting import logging_setup, paths
@@ -35,6 +36,9 @@ from timeexisting.ledger.replay import IntervalType, Timeline, replay
 from timeexisting.presence import backend
 from timeexisting.ui.app import collector_phrase, local_timezone, run, run_demo
 from timeexisting.ui.keys import key_source
+
+if TYPE_CHECKING:
+    from timeexisting.calendar.days import Calendar
 
 logger = logging.getLogger(__name__)
 
@@ -631,6 +635,18 @@ def _load_config_or_exit() -> Config:
         raise SystemExit(2) from error
 
 
+def _load_calendar_or_exit(cfg: Config) -> Calendar:
+    """The user's calendar, a mistake in it reported like one in the config. Imported here because the `holidays` package behind it is slow to import, and the collector, which has no use for it, starts through this module too."""
+    from timeexisting.calendar.loader import load_calendar
+
+    try:
+        return load_calendar(cfg.contract.daily_target)
+    except ConfigError as error:
+        logger.error("calendar rejected: %s", error)
+        print(str(error), file=sys.stderr)
+        raise SystemExit(2) from error
+
+
 def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
     runs_collector = args.command == "collect" and args.collect_command is None
@@ -647,13 +663,13 @@ def main(argv: list[str] | None = None) -> None:
         _run_collect_command(args, cfg)
         return
 
-    ensured = _start_collector(args)
-
     if args.demo:
         with key_source() as keys:
             run_demo(_demo_scenarios(SystemClock().now(), cfg), cfg, keys=keys)
         return
 
+    calendar = _load_calendar_or_exit(cfg)
+    ensured = _start_collector(args)
     start = _start_or_exit(args, cfg, _viewer_now(args), suggest=_suggestion(ensured, cfg))
     flags = frozenset(args.flags)
     clock, label = _build_clock(args)
@@ -667,5 +683,6 @@ def main(argv: list[str] | None = None) -> None:
             collector_state=_LedgerState(cfg),
             spawn_failed=ensured is not None and ensured.failed,
             start_inferred=start.provenance is Provenance.INFERRED,
+            excluded=calendar.excluded,
             keys=keys,
         )

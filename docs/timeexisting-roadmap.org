@@ -11,7 +11,7 @@
 
 *Purpose of this file:* a specification an agent implements against, phase by phase. Sections 1 to 15 are settled constraints. Section 16 is the build order. Section 18 is the only part still open.
 
-*Last revised:* week 51, 18 December 2026 (phase 4 step 1: the step 0 decisions and the review's decisions folded in ahead of the code; sections 3 to 9, 11, 15, 16 and 18).
+*Last revised:* week 52, 22 December 2026 (phase 4 step 2: the format of =calendar.toml= and the class of a day, section 11).
 
 
 * 1. Purpose and Scope
@@ -554,7 +554,20 @@ Sleep initiated by the user or by the idle policy needs no handling. The collect
 
 An employer may observe extra non-working days, for example 5 June, 24 and 31 December. These go in =[holidays.add]=.
 
-Tables: =[holidays.add]=, =[holidays.remove]=, =[ferie]=, =[sygdom]=, =[afspadsering]=, =[fri]=. Date ranges, single dates, and partial days as a date plus an hour count.
+Tables: =[holidays.add]=, =[holidays.remove]=, =[ferie]=, =[sygdom]=, =[afspadsering]=, =[fri]=. Each key is a label of the user's choosing and each value one of:
+
+- a single date, ="2026-10-12"=, quoted or as a TOML date;
+- a range, ="2026-12-21..2026-12-23"=, both ends included;
+- a partial day, ={ date = "2026-12-04", hours = "3h42m" }=, more than zero and less than =contract.daily_target=.
+
+=[holidays.remove]= takes single dates only, each of them a base holiday. An unknown table or key and a malformed value are errors, and so are two entries on the same day within one leave table, between two leave tables, or within the two holiday tables. Errors are printed to stderr before the viewer spawns a collector or draws anything. Leave may share a day with a holiday entry: an added holiday wins over it, and a removed one is a working day on which leave can be taken. The collector does not read the calendar.
+
+The class of a day, first match wins:
+
+1. =weekend=, whatever else falls on it: a Saturday has no contractual hours, so crediting a holiday or leave there would invent a surplus.
+2. =helligdag=, a base holiday not removed or a whole day in =[holidays.add]=, so a range of leave may span either.
+3. The leave entry, when it is for the whole day.
+4. =working=. A partial entry leaves the day =working= and adds its hours (section 9); on a day that rules 1 to 3 already settle it does nothing. When an added holiday and leave are both partial on one day, the holiday's hours count and the leave's do not.
 
 | Class | Target | Balance |
 |---|---|---|

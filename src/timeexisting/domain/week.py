@@ -17,16 +17,16 @@ def working_weekdays(cfg: Config) -> frozenset[int]:
     return frozenset(WEEKDAY_ABBREVIATIONS.index(day) for day in cfg.contract.working_days)
 
 
-def _never(_day: date) -> bool:
+def never_excluded(_day: date) -> bool:
     return False
 
 
 def remaining_week(
-    resolved: Resolved, cfg: Config, *, excluded: Callable[[date], bool] = _never
+    resolved: Resolved, cfg: Config, *, excluded: Callable[[date], bool] = never_excluded
 ) -> timedelta:
     """Today's remaining window plus `daily_target` times the working days after today in the ISO week.
 
-    Today comes from its built plan, so today's flags already apply: a sick day contributes nothing, a half day half. A later day counts when it is one of `contract.working_days` and `excluded` does not reject it; `excluded` is where holidays and flagged later days are ruled out. Nothing supplies those yet: the calendar and day-flag events arrive in phase 4.
+    Today comes from its built plan, so today's flags already apply: a sick day contributes nothing, a half day half. A later day counts when it is one of `contract.working_days` and `excluded` does not reject it; `excluded` is where the calendar rules out holidays and full days of leave (`Calendar.excluded`). A later partial day of leave still counts in full, and flagged later days are not ruled out yet.
     """
     today = resolved.plan.day
     today_left = max(timedelta(0), resolved.plan.target - resolved.expected_credit)

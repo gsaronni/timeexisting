@@ -1,0 +1,42 @@
+# An example calendar with invented entries. Copy it beside your config.toml
+# (`te config path` prints where that is) and replace everything in it.
+#
+# The file is optional: Danish public holidays are built in, and without the
+# file only those apply. A mistake in it is reported when `te` starts.
+#
+# Each line is a label of your choosing and one of:
+#   a single date    "2026-10-12"
+#   a range          "2026-07-06..2026-07-24", both ends included
+#   a partial day    { date = "2026-12-04", hours = "3h42m" }
+#
+# Two leave entries may not share a day. A range of leave may span weekends
+# and holidays, the ones you add included; those days stay what they are.
+
+# Extra days off some employers give. Uncomment the ones yours observes.
+# [holidays.add]
+# constitution_day_2026 = "2026-06-05"
+# christmas_eve_2026    = "2026-12-24"
+# new_years_eve_2026    = "2026-12-31"
+# constitution_day_2027 = "2027-06-05"
+# christmas_eve_2027    = "2027-12-24"
+# new_years_eve_2027    = "2027-12-31"
+
+# A public holiday you do work goes in a [holidays.remove] table, by its date.
+
+# Paid holiday.
+[ferie]
+summer         = "2026-07-06..2026-07-24"
+half_a_friday  = { date = "2026-12-04", hours = "3h42m" }
+before_the_eve = "2026-12-21..2026-12-23"
+
+# Sick days.
+[sygdom]
+flu = "2026-02-10..2026-02-11"
+
+# Time off taken from the flex balance.
+[afspadsering]
+long_weekend = "2026-10-12"
+
+# Agreed unpaid absence.
+[fri]
+moving_house = "2026-09-18"

@@ -5,10 +5,12 @@ the daily target, plus today's scheduled elapsed working time (already
 resolved), over the weekly target. Monday at 10:00 is no longer 0.0%.
 
 Weekday comments may carry `{remaining_week}`, the planned working time left
-in the ISO week from `domain/week.py`, formatted here as `33h18m`.
+in the ISO week from `domain/week.py`, formatted here as `33h18m`. Later
+days that `excluded` rejects, the calendar's holidays and leave, are not in it.
 """
 
-from datetime import timedelta
+from collections.abc import Callable
+from datetime import date, timedelta
 
 from rich import box
 from rich.panel import Panel
@@ -19,7 +21,7 @@ from timeexisting.config.models import Config
 from timeexisting.content.phrases import pick
 from timeexisting.domain.resolver import Resolved
 from timeexisting.domain.segments import Phase
-from timeexisting.domain.week import remaining_week, working_weekdays
+from timeexisting.domain.week import never_excluded, remaining_week, working_weekdays
 from timeexisting.ui.bar import Beside, progress_bar
 from timeexisting.ui.theme import Theme
 
@@ -45,12 +47,15 @@ def _week_progress(resolved: Resolved, cfg: Config) -> float:
     return max(0.0, min(1.0, accrued / cfg.contract.weekly_target))
 
 
-def render(resolved: Resolved, cfg: Config, theme: Theme) -> Panel:
+def render(
+    resolved: Resolved, cfg: Config, theme: Theme, *, excluded: Callable[[date], bool] = never_excluded
+) -> Panel:
     day = resolved.plan.day
     weekday = day.weekday()
     weekday_name = day.strftime("%A")
     color = theme.weekday.get(weekday, theme.muted)
-    comment = pick(f"weekday.{weekday}").format(remaining_week=_hours_minutes(remaining_week(resolved, cfg)))
+    remaining = remaining_week(resolved, cfg, excluded=excluded)
+    comment = pick(f"weekday.{weekday}").format(remaining_week=_hours_minutes(remaining))
 
     table = Table(box=box.ROUNDED, show_header=False, expand=True)
     table.add_column("Info", style=theme.muted)

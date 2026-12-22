@@ -24,6 +24,7 @@ _DOMAIN_MODULES = sorted((_SRC_ROOT / "domain").rglob("*.py"))
 # Modules held to the domain rules: no Rich, no clock, no I/O.
 _PURE_MODULES = [
     *_DOMAIN_MODULES,
+    _SRC_ROOT / "calendar" / "days.py",
     _SRC_ROOT / "ledger" / "events.py",
     _SRC_ROOT / "ledger" / "replay.py",
     _SRC_ROOT / "presence" / "eventlog.py",

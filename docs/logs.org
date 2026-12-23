@@ -19,7 +19,7 @@ Phase boundaries are git tags: =phase-0=, =phase-1=, and so on. =git log --oneli
 | 1 | complete | =phase-1= | prompt at =docs/phase-1-prompt.md= |
 | 2 | complete | =phase-2= | prompt at =docs/phase-2-prompt.md= |
 | 3 | complete | =phase-3= | prompt at =docs/phase-3-prompt.md=; tagged at v0.3.0, post-tag releases v0.3.1 to v0.3.3; closed 9 November 2026 |
-| 4 | in progress | | prompt at =docs/phase-4-prompt.md=; steps 0 and 1 done 17 December 2026, steps 2 and 3 on 22 December 2026 |
+| 4 | in progress | | prompt at =docs/phase-4-prompt.md=; steps 0 and 1 done 17 December 2026, steps 2 and 3 on 22 December 2026, step 4 on 23 December 2026 |
 | 5 | | | |
 | 6 | | | |
 | 7 | | | |
@@ -27,6 +27,52 @@ Phase boundaries are git tags: =phase-0=, =phase-1=, and so on. =git log --oneli
 | 9 | | | |
 
 * Entries
+
+** 2026-12-23, phase 4 step 4: credited time
+
+*Asked:* step 4 of =docs/phase-4-prompt.md=, on =feat/phase-4-step-4=: the pure credit of a day from its typed timeline, by the decisions in roadmap sections 4, 7, 9 and 11, with the credited time of each named case. Then stop for review.
+
+*Done:*
+- =domain/credit.py=, pure and under the architecture test like all of =domain/=: =day_timeline= cuts one host's day out of a replayed ledger, =credit_day= gives a =DayCredit= of credited, withheld, off-hours and inferred. The user's answers come in as a value, =Answers=; nothing writes or reads =classify= events yet, and nothing on screen changes.
+- =domain/schedule.py=: =DayPlan.off= says what is off about the day once flags and calendar are settled, so the credit follows the same precedence as the plan.
+- =tests/test_credit.py=: the named cases and the edges, all through the real replay.
+- Roadmap section 7: what bounds an absence. Section 9: the details of credited time.
+- The named cases, on synthetic days:
+
+| Case | Credited | Withheld | Off-hours |
+|---|---|---|---|
+| Plain day of phase 3 step 3, 08:00:05 to 16:30 | 7:59:55 | 0:00 | 0:00 |
+| 08:30 to 16:24, 29m downtime while unlocked, unanswered | 6:55 | 0:29 | 0:00 |
+| The same, answered =work= | 7:24 | 0:00 | 0:00 |
+| 08:30 to 16:24 and 19:00 to 21:00, unanswered | 7:24 | 0:00 | 2:00 |
+| The same, answered =work= | 9:24 | 0:00 | 0:00 |
+| 06:00 to 06:30 and 08:30 to 16:24, unanswered | 7:24 | 0:00 | 0:30 |
+| 08:30 to 16:24 and 18:30 to 19:30, unanswered | 10:00 | 0:00 | 0:30 |
+| 06:30 to 07:30 and 08:30 to 16:24, unanswered | 8:54 | 0:00 | 0:30 |
+| =half-day=, 08:30 to 12:42 | 3:42 | 0:00 | 0:00 |
+| =sick= set at 10:00, present from 08:30 | 7:24 | 0:00 | 1:30 |
+| Partial =ferie= of 3h42m, 08:30 to 12:42 | 7:24 | 0:00 | 0:00 |
+| Sunday 25 October 2026, 01:30 to 04:00 | 0:00 | 0:00 | 3:30 |
+| Sunday 29 March 2026, 01:30 to 04:00 | 0:00 | 0:00 | 1:30 |
+| Saturday, 10:00 to 12:00 | 0:00 | 0:00 | 2:00 |
+
+- 1591 tests collected (1537 before), 1589 passed and the 2 POSIX cases skipped on Windows; =ruff format --check .= and =ruff check .= clean. The weekend flag case, the evening rows and the early-presence case were seen to fail before the code; the two cases of presence running across an edge pin what already held. Twenty-six faults put into a copy of the package, one at a time, were each caught.
+
+*Decided after review:* only presence inside the credit window bounds an absence. As first built, by the letter of section 7, the day's presence bounded it wherever it lay and the absence was clipped afterwards, so an evening from 19:00 made 16:24 to 19:00 a paid absence of 2h36m whatever its answer (10:00 and 12:00 in the evening rows), and a second queue entry against live check 7. Presence is now clipped to the window first, at both ends: presence before 07:00 opens no absence either, and presence running across an edge counts for its part inside. The choices below were confirmed as built.
+
+*Filled in where the prompt was silent:*
+1. The lunch deduction is taken in full as soon as credited time passes 11:00, also on a day that starts later, and never takes the day below zero.
+2. Downtime while unlocked is withheld, and credited on =work=, only inside the credit window. With no session event on record before it, it counts as unlocked, so it is asked about.
+3. Downtime while unlocked splits a run, and the time away on either side of it is still paid.
+4. A partial =fri= credits nothing. A whole-day flag on a weekend credits nothing.
+5. Presence on any day off is shown as off-hours, like a weekend's.
+6. The inferred part covers absences as well as presence, but not downtime answered =work=.
+
+*Carried over:*
+- Step 5: an absence is paid only once there is presence after it, so today's credit stands still while the user is away and catches up at the unlock. Between 11:00 and 11:30 the credit also drops by the whole deduction at once while the scheduled target only stops. The live week balance shows a passing deficit in both cases.
+- Step 5: a collector stopped while unlocked withholds the rest of the day up to 19:00, on every day the stop spans.
+- Step 7: decision 4 of =docs/phase-4-prompt.md= still has the old wording, an absence between any two =present= intervals of the day. Section 7 of the roadmap has the rule to build.
+- Step 7: =Answers.downtime= is keyed by the start of the interval, because replay's =Interval= has no event id until then. Step 7 maps a =classify= event's =ref= to it.
 
 ** 2026-12-22, phase 4 step 3: day flags in the ledger
 

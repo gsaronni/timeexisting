@@ -11,7 +11,7 @@
 
 *Purpose of this file:* a specification an agent implements against, phase by phase. Sections 1 to 15 are settled constraints. Section 16 is the build order. Section 18 is the only part still open.
 
-*Last revised:* week 52, 22 December 2026 (phase 4 step 2: the format of =calendar.toml= and the class of a day, section 11; step 3: day flags in the ledger and the calendar in the day's plan, section 4).
+*Last revised:* week 52, 23 December 2026 (phase 4 step 2: the format of =calendar.toml= and the class of a day, section 11; step 3: day flags in the ledger and the calendar in the day's plan, section 4; step 4: what bounds an absence, section 7, and the details of credited time, section 9).
 
 
 * 1. Purpose and Scope
@@ -376,7 +376,7 @@ Every absence except the lunch deduction is paid, so classifying an absence neve
 
 The rules run on merged absences, not on raw =away= intervals. A lock is followed by sleep within about 31 seconds on the work laptop, so one absence is several intervals of the typed timeline (section 6): at phase 4 step 0, 680 of 691 raw =away= intervals in the credit window were under 10 minutes.
 
-An absence is a maximal run of =away=, =asleep=, =off= and =unevidenced= intervals between two =present= intervals on the same local day, clipped to the credit window. =downtime= while the session was locked joins the run like the rest: it is classified and paid with its absence, so up to 65 minutes it is credited as a band of the table below, and over that the absence is queued. =downtime= while the session was unlocked breaks the run and is classified on its own. Locked or unlocked is the state left by the last =lock=, =unlock= or boot start before the =downtime=. An =unevidenced= stretch inside a merged absence is paid like the rest of it. Time before the day's first =present= interval or after its last is not an absence.
+An absence is a maximal run of =away=, =asleep=, =off= and =unevidenced= intervals between two =present= intervals on the same local day, where presence is clipped to the credit window first. Presence wholly outside the window therefore bounds no absence, at either end of the day and whatever its answer: an evening from 19:00 does not make the hours before it an absence, and neither does presence before 07:00 the hours after it. Presence running across an edge of the window counts for its part inside. =downtime= while the session was locked joins the run like the rest: it is classified and paid with its absence, so up to 65 minutes it is credited as a band of the table below, and over that the absence is queued. =downtime= while the session was unlocked breaks the run and is classified on its own. Locked or unlocked is the state left by the last =lock=, =unlock= or boot start before the =downtime=. An =unevidenced= stretch inside a merged absence is paid like the rest of it. Time before the day's first presence inside the window or after its last is not an absence.
 
 ** Rules
 
@@ -490,6 +490,17 @@ Credited time is derived per local day from the typed timeline (section 6), neve
 minus the lunch deduction, once, if the day reached the lunch window, and not at all under =no-lunch=.
 
 A day's credit is reported in four figures: credited; the inferred part of credited; withheld, the =downtime= while unlocked still unanswered; and off-hours, the presence outside the credit window that is unanswered or was answered as not work. A full leave day credits by its class (section 11) and a flagged day by its flag (section 4). A weekend credits nothing and shows its presence as off-hours.
+
+Details, as built in phase 4 step 4 (=domain/credit.py=):
+
+- Only presence inside the credit window bounds a paid absence (section 7). Answering =work= for presence outside the window credits that presence and nothing around it.
+- The deduction is taken in full as soon as some credited time lies after =lunch.window_start=, a start after the window included, and never takes the day below zero. The hours of a partial leave are added after it.
+- =downtime= while unlocked is withheld, and credited on =work=, only for its part inside the credit window. With no =lock=, =unlock= or boot start on record before it, it counts as unlocked.
+- When =downtime= while unlocked breaks a run, each piece of the run is an absence of its own.
+- The hours of a partial =fri= credit nothing, like a full day of it.
+- A flag for the whole day credits nothing on a weekend, which has no contractual hours.
+- Presence on any day off, not only a weekend, is shown as off-hours and never added.
+- The inferred part covers credited absences as well as presence, but not =downtime= answered =work=, and is never more than the time credited from the timeline.
 
 The governing rule of section 8 applies here: the tracker may lose credit but never invents it.
 

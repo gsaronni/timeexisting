@@ -9,6 +9,7 @@ from importlib.resources import files
 from timeexisting import paths
 from timeexisting.config.models import (
     AbsenceConfig,
+    BalanceConfig,
     CollectorConfig,
     Config,
     ConfigError,
@@ -21,7 +22,9 @@ from timeexisting.config.models import (
     PowerConfig,
     ProfilesConfig,
     parse_clock_time,
+    parse_date,
     parse_duration,
+    parse_signed_duration,
 )
 
 
@@ -127,6 +130,13 @@ def _build_drift(table: dict) -> DriftConfig:
     )
 
 
+def _build_balance(table: dict) -> BalanceConfig:
+    return BalanceConfig(
+        opening_date=parse_date(_field(table, "opening_date", "balance")),
+        opening=parse_signed_duration(_field(table, "opening", "balance")),
+    )
+
+
 def _build_collector(table: dict) -> CollectorConfig:
     return CollectorConfig(
         tick=parse_duration(_field(table, "tick", "collector")),
@@ -180,6 +190,7 @@ def _build_config(data: dict) -> Config:
         credit=_build_credit(_table(data, "credit")),
         absence=_build_absence(_table(data, "absence")),
         drift=_build_drift(_table(data, "drift")),
+        balance=_build_balance(_table(data, "balance")),
         collector=_build_collector(_table(data, "collector")),
         notify=_build_notify(_table(data, "notify")),
         display=_build_display(_table(data, "display")),

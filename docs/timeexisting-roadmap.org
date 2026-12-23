@@ -11,7 +11,7 @@
 
 *Purpose of this file:* a specification an agent implements against, phase by phase. Sections 1 to 15 are settled constraints. Section 16 is the build order. Section 18 is the only part still open.
 
-*Last revised:* week 52, 23 December 2026 (phase 4 step 2: the format of =calendar.toml= and the class of a day, section 11; step 3: day flags in the ledger and the calendar in the day's plan, section 4; step 4: what bounds an absence, section 7, and the details of credited time, section 9).
+*Last revised:* week 52, 23 December 2026 (phase 4 step 2: the format of =calendar.toml= and the class of a day, section 11; step 3: day flags in the ledger and the calendar in the day's plan, section 4; step 4: what bounds an absence, section 7, and the details of credited time, section 9; step 5: the growing lunch deduction and the details of the balances, section 9, and =te balance=, section 3).
 
 
 * 1. Purpose and Scope
@@ -93,7 +93,7 @@ The dashboard is not open all day. The collector must survive the terminal closi
 
 =te= (viewer), =te collect=, =te collect status=, =te collect stop=, =te collect timeline=, =te config=, =te balance=, =te classify=, =te stats=, =te edit=, =te day=, =te demo=, =te content lint=.
 
-=te balance= (phase 4) prints the week balance and the lifetime balance (section 9) as plain text, plus one line per day of the current week. An =afspadsering= day's line shows the debit it makes to the lifetime balance, so the lifetime balance always equals =balance.opening= plus the sum of the daily lines since =balance.opening_date=. It writes nothing.
+=te balance= (phase 4) prints the week balance and the lifetime balance (section 9) as plain text, plus one line per day of the current week. An =afspadsering= day's line shows the debit it makes to the lifetime balance, so the lifetime balance always equals =balance.opening= plus the sum of the daily lines since =balance.opening_date=. Every signed figure on a line belongs to that sum, and the balance alone to the week's. A line also shows the day's withheld time and off-hours, which are in neither. It reads this host's shard, writes nothing and needs no running collector; =te --at "YYYY-MM-DD HH:MM" balance= gives the figures as of another moment. A ledger that cannot be read is an error, never a deficit.
 
 =te classify= (phase 4) walks the classification queue (section 7) oldest first, as =c= does on the dashboard, and appends one =classify= event per answer. It needs no dashboard and no running collector.
 
@@ -487,14 +487,16 @@ Credited time is derived per local day from the typed timeline (section 6), neve
 - presence outside the credit window, when the day's answer is =work=;
 - the hours of a partial leave day (section 11);
 
-minus the lunch deduction, once, if the day reached the lunch window, and not at all under =no-lunch=.
+minus the lunch deduction, which is the credited time after =lunch.window_start= up to =lunch.deduction=, and nothing under =no-lunch=.
 
 A day's credit is reported in four figures: credited; the inferred part of credited; withheld, the =downtime= while unlocked still unanswered; and off-hours, the presence outside the credit window that is unanswered or was answered as not work. A full leave day credits by its class (section 11) and a flagged day by its flag (section 4). A weekend credits nothing and shows its presence as off-hours.
 
 Details, as built in phase 4 step 4 (=domain/credit.py=):
 
 - Only presence inside the credit window bounds a paid absence (section 7). Answering =work= for presence outside the window credits that presence and nothing around it.
-- The deduction is taken in full as soon as some credited time lies after =lunch.window_start=, a start after the window included, and never takes the day below zero. The hours of a partial leave are added after it.
+- The deduction grows with the credited time after =lunch.window_start=, a start after the window included, up to its full 30m (step 5). The credit therefore stands still from 11:00 to 11:30, like the scheduled target, and never drops. A day that ends within 30m after 11:00 loses only what lies after it. The hours of a partial leave are added after the deduction.
+- An absence is paid once there is presence after it. Today's credit stands still while the user is away and catches up at the unlock; an open absence is never credited in advance.
+- An open interval counts only as far as it was observed. While no collector runs, that is the last checkpoint or the last event the user did not type, whichever is later: a killed collector leaves presence open, and the hours after it are nobody's. Open =downtime= runs on, since it states exactly that.
 - =downtime= while unlocked is withheld, and credited on =work=, only for its part inside the credit window. With no =lock=, =unlock= or boot start on record before it, it counts as unlocked.
 - When =downtime= while unlocked breaks a run, each piece of the run is an absence of its own.
 - The hours of a partial =fri= credit nothing, like a full day of it.
@@ -506,7 +508,7 @@ The governing rule of section 8 applies here: the tracker may lose credit but ne
 
 ** Lunch
 
-Deduction fixed at 30m. Observed start, end and duration are recorded and shown as commentary only.
+Deduction fixed at 30m, taken as the time after 11:00 accrues (credited time, above). Observed start, end and duration are recorded and shown as commentary only.
 
 #+begin_src text
 Lunch  11:04 -> 11:52   deducted 30m   (actual 48m, 18m the ledger is generously ignoring)
@@ -533,7 +535,16 @@ The opening. Phase 2 days replay as =unevidenced= and would credit nothing, a fa
 
 Leave in a balance. A leave day that credits 7h24m does so against the contractual 7h24m of that day, so it is neutral; "no target" in section 4 means that no work is scheduled, not that the credit is surplus. =offsite= credits the full daily target like =ferie= until =te edit day= exists (phase 7). =fri= has neither target nor credit. =afspadsering= is neutral in the week balance and debits the lifetime balance by the hours taken; =te balance= shows that debit on the day's line (section 3).
 
-={remaining_week}= is the weekly target minus credited time. A holiday or paid leave day still to come in the week counts as already credited, and =fri= and =half-day= lower the weekly target by what they take off their day, so a day off is never counted as work left to do.
+={remaining_week}= is the weekly target minus credited time. A holiday or paid leave day still to come in the week counts as already credited, and =fri= and =half-day= lower the weekly target by what they take off their day, so a day off is never counted as work left to do. A partial day counts by its hours.
+
+Details, as built in phase 4 step 5 (=domain/balance.py=):
+
+- Today owes nothing until it has a start (section 4), so a day without one stays level until midnight and then owes its whole target.
+- Paid leave owes its hours from midnight on, as it credits them, so it is neutral at any hour of the day, a partial leave included.
+- Withheld time is in no balance. A collector stopped while unlocked withholds each working day it spans up to 19:00, and those days stay a deficit until answered.
+- Each day's figures are cut to the whole second before they are added, so the totals are exactly the sums of the printed lines.
+- A weekday outside =contract.working_days= counts as a weekend.
+- In ={remaining_week}=, a working day before =balance.opening_date= is not work left to do. The demo, and a viewer that cannot read the ledger, show what the schedule leaves instead.
 
 ** Recovery estimate
 

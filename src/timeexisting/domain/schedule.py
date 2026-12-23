@@ -78,6 +78,8 @@ class DayOff:
 
 @dataclass(frozen=True, slots=True)
 class DayPlan:
+    """`off` is what is off about the day once flags and calendar are settled: its label with no hours for a day with no work planned, the calendar's hours for a partial one, `None` for a plain working day."""
+
     day: date
     segments: tuple[Segment, ...]
     start: datetime
@@ -85,6 +87,7 @@ class DayPlan:
     target: timedelta
     deduction: timedelta
     flags: frozenset[DayFlag]
+    off: DayOff | None = None
 
 
 def _at(day: date, moment: time, zone: ZoneInfo) -> datetime:
@@ -103,6 +106,7 @@ def _off_day_plan(day: date, flags: frozenset[DayFlag], label: str, zone: ZoneIn
         target=timedelta(0),
         deduction=timedelta(0),
         flags=flags,
+        off=DayOff(label),
     )
 
 
@@ -194,4 +198,6 @@ def build_day(
         target=target,
         deduction=deduction,
         flags=flags,
+        # A whole day off that gets here was overruled by `half_day`, which overrules a partial one too.
+        off=None if DayFlag.HALF_DAY in flags else off,
     )

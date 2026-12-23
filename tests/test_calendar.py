@@ -13,9 +13,7 @@ from timeexisting.calendar.days import Calendar, DayClass, PartialDay, base_holi
 from timeexisting.calendar.loader import load_calendar
 from timeexisting.config.models import ConfigError
 from timeexisting.domain.clock import FixedClock
-from timeexisting.domain.resolver import resolve
-from timeexisting.domain.schedule import build_day
-from timeexisting.domain.week import remaining_week
+from timeexisting.domain.schedule import DayOff
 from timeexisting.ui import app
 
 _DAY = timedelta(hours=7, minutes=24)
@@ -140,7 +138,6 @@ def test_a_partial_day_stays_working_and_reports_its_hours():
     calendar = _load('[ferie]\nx = { date = "2026-12-04", hours = "3h42m" }\n')
     day = date(2026, 12, 4)
     assert calendar.day_class(day) is DayClass.WORKING
-    assert not calendar.excluded(day)
     assert calendar.partial_day(day) == PartialDay(DayClass.FERIE, timedelta(hours=3, minutes=42))
     assert calendar.partial_day(day - timedelta(days=1)) is None
 
@@ -220,18 +217,16 @@ def test_adding_a_removed_holiday_back_is_an_error():
 # Into the week
 
 
-def _monday(cfg, day: date):
-    plan = build_day(day, time(8, 30), frozenset(), cfg)
-    return resolve(datetime.combine(day, time(7), tzinfo=app.local_timezone()), plan)
+def _remaining(cfg, calendar: Calendar) -> cli._RemainingWeek:
+    return cli._RemainingWeek(cfg, cli._Shard(cfg), {}, calendar.day_off)
 
 
 def test_remaining_week_leaves_out_holidays_and_leave(cfg):
     # Week 52 of 2026: Friday is Juledag, the 24th is an added holiday, Wednesday is leave.
+    monday = datetime(2026, 12, 21, 7, 0, tzinfo=app.local_timezone())
     calendar = _load("[holidays.add]\nx = 2026-12-24\n[ferie]\ny = 2026-12-23\n")
-    monday = _monday(cfg, date(2026, 12, 21))
-    assert remaining_week(monday, cfg) == 5 * _DAY
-    assert remaining_week(monday, cfg, excluded=Calendar().excluded) == 4 * _DAY
-    assert remaining_week(monday, cfg, excluded=calendar.excluded) == 2 * _DAY
+    assert _remaining(cfg, Calendar())(monday) == 4 * _DAY
+    assert _remaining(cfg, calendar)(monday) == 2 * _DAY
 
 
 def test_the_dashboard_shows_the_week_without_its_holidays(cfg, monkeypatch):
@@ -245,7 +240,7 @@ def test_the_dashboard_shows_the_week_without_its_holidays(cfg, monkeypatch):
 
     monkeypatch.setattr(app.time, "sleep", stop)
     screen = Console(file=StringIO(), force_terminal=True, width=200)
-    app.run(clock, cfg, time(8, 30), {}, console=screen, excluded=Calendar().excluded)
+    app.run(clock, cfg, time(8, 30), {}, console=screen, remaining_week=_remaining(cfg, Calendar()))
     shown = Console(file=StringIO(), width=200, record=True, legacy_windows=False)
     shown.print(layout["main"]["left"]["week"].renderable)
     text = shown.export_text()
@@ -261,8 +256,9 @@ def test_main_hands_the_calendar_to_the_viewer(monkeypatch):
     seen = {}
     monkeypatch.setattr(cli, "run", lambda *_args, **kwargs: seen.update(kwargs))
     cli.main(["--at", "2026-09-14 07:30", "--start", "08:30"])
-    assert seen["excluded"](date(2026, 9, 16))
-    assert not seen["excluded"](date(2026, 9, 15))
+    assert seen["day_off"](date(2026, 9, 16)) == DayOff("ferie")
+    assert seen["day_off"](date(2026, 9, 15)) is None
+    assert seen["remaining_week"](datetime(2026, 9, 14, 7, 30, tzinfo=app.local_timezone())) == 4 * _DAY
 
 
 def test_main_reports_a_bad_calendar_before_anything_else_and_exits_2(capsys, monkeypatch):

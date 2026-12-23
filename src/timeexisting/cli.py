@@ -6,7 +6,7 @@ import math
 import sys
 import threading
 import time as time_module
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime, time, timedelta
 from importlib.resources import files
 from typing import TYPE_CHECKING
@@ -17,10 +17,11 @@ from timeexisting.collector import daemon, lockfile, reconcile, spawn
 from timeexisting.config import loader
 from timeexisting.config.models import Config, ConfigError
 from timeexisting.content.phrases import pick
+from timeexisting.domain import balance
 from timeexisting.domain.clock import Clock, FixedClock, SystemClock
 from timeexisting.domain.day_start import DayStart, Provenance, resolve_day_start
 from timeexisting.domain.resolver import Resolved, resolve
-from timeexisting.domain.schedule import FLAG_NAMES, DayFlag, build_day, is_day_off, with_flag
+from timeexisting.domain.schedule import FLAG_NAMES, DayFlag, DayOff, build_day, is_day_off, with_flag
 from timeexisting.domain.timeline_view import (
     CollectorState,
     DayRow,
@@ -32,7 +33,7 @@ from timeexisting.domain.timeline_view import (
 )
 from timeexisting.ledger import store
 from timeexisting.ledger.events import Event, EventType, Source, profile_for
-from timeexisting.ledger.replay import IntervalType, Timeline, replay
+from timeexisting.ledger.replay import Timeline, replay
 from timeexisting.presence import backend
 from timeexisting.ui.app import collector_phrase, local_timezone, run, run_demo
 from timeexisting.ui.keys import key_source
@@ -218,6 +219,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--events", action="store_true", help="Also list the day's ledger events below the intervals."
     )
 
+    subparsers.add_parser(
+        "balance",
+        help="Print the week and lifetime balances, and one line per day of the week. Read-only; needs no "
+        'collector. As of another moment with te --at "YYYY-MM-DD HH:MM" balance.',
+    )
+
     return parser
 
 
@@ -329,14 +336,17 @@ def _record_flag(flag: DayFlag, now: datetime, cfg: Config, *, clear: bool = Fal
         logger.exception("could not record the day flag %s", flag.spelling)
 
 
+def _recorded_flags(timeline: Timeline, host: str) -> dict[date, frozenset[DayFlag]]:
+    return {entry.day: entry.flags for entry in timeline.flagged_days if entry.host == host}
+
+
 def _day_flags(args: argparse.Namespace, cfg: Config, now: datetime) -> dict[date, frozenset[DayFlag]]:
     """Every flagged day of this host's shard, with every `--flag` applied to `now`'s local day in the order typed. Only the difference from what the day holds is written to the ledger, and nothing under `--at`, where the run is a view of a fixed moment. A ledger that cannot be read holds no flags, so `--flag none` has none to clear in it, and `--flag` still applies to this launch."""
     host = paths.current_host()
     timeline = _replay_shard(host, cfg)
     if timeline is None:
         logger.error("could not read the ledger for the day flags")
-    entries = () if timeline is None else timeline.flagged_days
-    flags = {entry.day: entry.flags for entry in entries if entry.host == host}
+    flags = {} if timeline is None else _recorded_flags(timeline, host)
     today = now.date()
     held = flags.get(today, frozenset())
     wanted = held
@@ -633,36 +643,174 @@ def _checkpoint_since(host: str) -> datetime | None:
         return None
 
 
-class _LedgerState:
-    """The footer's `CollectorState`, asked once per viewer tick. The lock says whether a collector runs; the derived state comes from this host's shard, replayed again only when the shard's size or mtime has changed, so a 1 Hz viewer does not replay the ledger every second. Without a collector, `since` is the last checkpoint tick, the closest thing to when observation stopped."""
+def _observed_until(timeline: Timeline, host: str) -> datetime | None:
+    """`None` while a collector runs on this host. Without one, the last moment the ledger is known to have been watched: the last checkpoint or the last event not typed by the user, whichever is later. A collector that was killed leaves its last interval open, and time after this moment must not be read as more of it."""
+    if lockfile.status(daemon.ROLE) is not None:
+        return None
+    seen = [event.ts for event in timeline.events if event.host == host and event.source is not Source.USER]
+    checkpoint = _checkpoint_since(host)
+    if checkpoint is not None:
+        seen.append(checkpoint)
+    return max(seen, default=None)
+
+
+class _Shard:
+    """This host's shard replayed, again only when its size or mtime has changed, so a 1 Hz viewer does not replay the ledger every second. `None` when it cannot be read."""
 
     def __init__(self, cfg: Config) -> None:
         self._cfg = cfg
         self._stamp: tuple[int, int] | None = None
-        self._derived: tuple[IntervalType, datetime] | None = None
+        self._timeline: Timeline | None = None
 
-    def __call__(self) -> CollectorState:
+    def __call__(self) -> Timeline | None:
         host = paths.current_host()
-        owner = lockfile.status(daemon.ROLE)
-        if owner is None:
-            return CollectorState(running=False, kind=None, since=_checkpoint_since(host))
-        derived = self._current(host)
-        if derived is None:
-            return CollectorState(running=True, kind=None, since=owner.started)
-        kind, since = derived
-        return CollectorState(running=True, kind=kind, since=since)
-
-    def _current(self, host: str) -> tuple[IntervalType, datetime] | None:
         try:
             stat = store.shard_path(host).stat()
             stamp: tuple[int, int] | None = (stat.st_size, stat.st_mtime_ns)
         except OSError:
             stamp = None
         if stamp is None or stamp != self._stamp:
-            timeline = _replay_shard(host, self._cfg)
-            self._derived = None if timeline is None else current_state(timeline, host)
+            self._timeline = _replay_shard(host, self._cfg)
             self._stamp = stamp
-        return self._derived
+        return self._timeline
+
+
+class _RemainingWeek:
+    """What is left of the week for the week panel, asked once per viewer tick: the weekly target minus credited time (`balance.remaining_week`). `None`, which leaves the panel to the schedule, when the ledger cannot be read or the day lies before `balance.opening_date`."""
+
+    def __init__(
+        self,
+        cfg: Config,
+        shard: _Shard,
+        flags: Mapping[date, frozenset[DayFlag]],
+        day_off: Callable[[date], DayOff | None],
+    ) -> None:
+        self._cfg = cfg
+        self._shard = shard
+        self._flags = flags
+        self._day_off = day_off
+
+    def __call__(self, now: datetime) -> timedelta | None:
+        timeline = self._shard()
+        if timeline is None or now.date() < self._cfg.balance.opening_date:
+            return None
+        host = paths.current_host()
+        books = balance.Books(
+            timeline=timeline,
+            host=host,
+            now=now,
+            flags=self._flags,
+            day_off=self._day_off,
+            observed_until=_observed_until(timeline, host),
+        )
+        return balance.remaining_week(books, self._cfg)
+
+
+class _LedgerState:
+    """The footer's `CollectorState`, asked once per viewer tick. The lock says whether a collector runs; the derived state comes from this host's shard. Without a collector, `since` is the last checkpoint tick, the closest thing to when observation stopped."""
+
+    def __init__(self, cfg: Config, shard: _Shard | None = None) -> None:
+        self._shard = shard or _Shard(cfg)
+
+    def __call__(self) -> CollectorState:
+        host = paths.current_host()
+        owner = lockfile.status(daemon.ROLE)
+        if owner is None:
+            return CollectorState(running=False, kind=None, since=_checkpoint_since(host))
+        timeline = self._shard()
+        derived = None if timeline is None else current_state(timeline, host)
+        if derived is None:
+            return CollectorState(running=True, kind=None, since=owner.started)
+        kind, since = derived
+        return CollectorState(running=True, kind=kind, since=since)
+
+
+def _clock_text(span: timedelta) -> str:
+    """`span` as `hh:mm:ss`, without its sign."""
+    minutes, seconds = divmod(abs(span) // timedelta(seconds=1), 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+
+
+def _signed_text(span: timedelta) -> str:
+    return f"{'-' if span < timedelta(0) else '+'}{_clock_text(span)}"
+
+
+def _balance_text(span: timedelta) -> str:
+    label = "level" if not span else "deficit" if span < timedelta(0) else "surplus"
+    return pick(f"balance.{label}").format(amount=_clock_text(span))
+
+
+def _day_text(entry: balance.DayBalance, today: date) -> str:
+    """One day's line. Its signed figures are what the day adds: the balance to both totals, the debit to the lifetime balance alone."""
+    tail = f"  {entry.off}" if entry.off is not None else ""
+    if entry.debit:
+        tail += pick("balance.debit").format(amount=_signed_text(-entry.debit))
+    if entry.withheld:
+        tail += pick("balance.withheld").format(amount=_clock_text(entry.withheld))
+    if entry.off_hours:
+        tail += pick("balance.off_hours").format(amount=_clock_text(entry.off_hours))
+    if entry.day == today:
+        tail += pick("balance.so_far")
+    return pick("balance.day").format(
+        weekday=f"{entry.day:%a}",
+        date=entry.day.isoformat(),
+        credited=_clock_text(entry.credited),
+        target=_clock_text(entry.target),
+        balance=_signed_text(entry.balance),
+        tail=tail,
+    )
+
+
+def _balance(
+    cfg: Config,
+    calendar: Calendar,
+    now: datetime,
+    *,
+    boot: datetime | None = None,
+    write: Callable[[str], object] = print,
+    error: Callable[[str], object] = lambda text: print(text, file=sys.stderr),
+) -> None:
+    """`te balance` (roadmap sections 3 and 9): the week balance, the lifetime balance and one line per day of the current week, from this host's shard. `boot` is the sanity clamp of today's start. A ledger that cannot be read is an error, never a deficit. Reads only; writes nothing."""
+    host = paths.current_host()
+    try:
+        result = store.read_shard(store.shard_path(host))
+    except OSError as failure:
+        logger.exception("could not read the ledger for the balance")
+        error(pick("balance.unreadable"))
+        raise SystemExit(1) from failure
+    timeline = replay(result.events, micro_max=cfg.absence.micro_max, tick=cfg.collector.tick)
+    local = now.astimezone(ZoneInfo(cfg.display.timezone))
+    today = local.date()
+    begun = resolve_day_start(timeline, host, local, cfg, boot=boot)
+    books = balance.Books(
+        timeline=timeline,
+        host=host,
+        now=local,
+        flags=_recorded_flags(timeline, host),
+        day_off=calendar.day_off,
+        start=None if begun is None else begun.start,
+        observed_until=_observed_until(timeline, host),
+    )
+    days = balance.day_balances(books, cfg.balance.opening_date, cfg)
+    this_week = balance.in_week_of(days, today)
+    year, week, _ = today.isocalendar()
+    write(
+        pick("balance.week").format(
+            week=week, year=year, balance=_balance_text(balance.week_balance(this_week))
+        )
+    )
+    write(
+        pick("balance.lifetime").format(
+            date=cfg.balance.opening_date.isoformat(),
+            opening=_signed_text(cfg.balance.opening),
+            balance=_balance_text(balance.lifetime_balance(days, cfg)),
+        )
+    )
+    for entry in this_week:
+        write(_day_text(entry, today))
+    if result.malformed:
+        error(pick("collect.timeline.malformed").format(count=result.malformed))
 
 
 def _start_collector(args: argparse.Namespace) -> spawn.Ensured | None:
@@ -715,6 +863,12 @@ def main(argv: list[str] | None = None) -> None:
         return
 
     calendar = _load_calendar_or_exit(cfg)
+    if args.command == "balance":
+        # The machine's boot time says nothing about a day looked at with --at.
+        boot = daemon.system_boot_time() if args.at is None else None
+        _balance(cfg, calendar, _viewer_now(args), boot=boot)
+        return
+
     ensured = _start_collector(args)
     now = _viewer_now(args)
     today = now.date()
@@ -727,6 +881,7 @@ def main(argv: list[str] | None = None) -> None:
         day_off=is_day_off(today, flags[today], calendar.day_off(today)),
     )
     clock, label = _build_clock(args)
+    shard = _Shard(cfg)
     with key_source() as keys:
         run(
             clock,
@@ -734,10 +889,10 @@ def main(argv: list[str] | None = None) -> None:
             start.start,
             flags,
             label=label,
-            collector_state=_LedgerState(cfg),
+            collector_state=_LedgerState(cfg, shard),
             spawn_failed=ensured is not None and ensured.failed,
             start_inferred=start.provenance is Provenance.INFERRED,
-            excluded=calendar.excluded,
+            remaining_week=_RemainingWeek(cfg, shard, flags, calendar.day_off),
             day_off=calendar.day_off,
             keys=keys,
         )

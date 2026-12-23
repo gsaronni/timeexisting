@@ -11,7 +11,7 @@
 
 *Purpose of this file:* a specification an agent implements against, phase by phase. Sections 1 to 15 are settled constraints. Section 16 is the build order. Section 18 is the only part still open.
 
-*Last revised:* week 52, 22 December 2026 (phase 4 step 2: the format of =calendar.toml= and the class of a day, section 11).
+*Last revised:* week 52, 22 December 2026 (phase 4 step 2: the format of =calendar.toml= and the class of a day, section 11; step 3: day flags in the ledger and the calendar in the day's plan, section 4).
 
 
 * 1. Purpose and Scope
@@ -157,7 +157,15 @@ The lunch window keeps its place while it fits strictly inside the working windo
 
 A day flag modifies how the day is built. It is a ledger event, =dayflag=, source =user=, written by =--flag <name>= on the command line or by =f= on the dashboard. Its =data= holds =flag=, the flag's name, and =day=, the local date it applies to (ISO 8601). Flags append like any event and supersede rather than overwrite: a later =dayflag= for the same day and flag wins, and one with =state= =off= in its =data= clears it.
 
-Replay collects the flags per local day and the schedule builder takes them from there, so a flag survives a viewer relaunch; =--flag= still applies at once. When the calendar (section 11) and a flag disagree about a day, the flag wins, because it was typed later and on purpose. Until phase 4 step 3 is built, =--flag= holds only for the launch it is given to and nothing is written.
+Replay collects the flags per local day and the schedule builder takes them from there, so a flag survives a viewer relaunch and ends with its day; =--flag= still applies at once. A flag the day already holds is not written again, and under =--at= nothing is written. A =dayflag= with an unknown flag, a malformed =day= or any =state= but =off= is ignored.
+
+=sick=, =offsite=, =afspadsering=, =fri= and =half-day= are one group: a day holds one of them at most, and the newest counts. A flag that a newer one replaced does not come back when the newer one is cleared. =no-lunch= stands apart and combines with =half-day=. =--flag none= clears every flag of today, writing one =dayflag= with =state= =off= for each flag the day holds and nothing when it holds none. Several =--flag= on one command line apply in the order typed, and only the difference from what the day holds is written.
+
+When the calendar (section 11) and a flag disagree about a day, the flag wins, because it was typed later and on purpose:
+
+- =sick=, =offsite=, =afspadsering= and =fri= replace whatever the calendar says of the day.
+- =half-day= makes a holiday or a leave day a working day of 3h42m, and replaces the hours of a partial leave day. A weekend stays a weekend.
+- =no-lunch= speaks about the lunch only: a day off stays off, and a partial leave day keeps its hours and loses the lunch.
 
 | Flag | Effect |
 |---|---|
@@ -172,7 +180,7 @@ Replay collects the flags per local day and the schedule builder takes them from
 
 No target, no deduction, no accrual, no sleep. Presence is still recorded and appears in stats. The dashboard switches to the free-day panel set.
 
-Weekends and the day flags that replace the day (=sick=, =offsite=, =afspadsering=, =fri=) produce one segment spanning the whole day; the night-window =off_hours= bookends described under Credit clamps apply only to the working-day shape.
+Weekends, the calendar's holidays and full leave days (section 11), and the day flags that replace the day (=sick=, =offsite=, =afspadsering=, =fri=) produce one segment spanning the whole day, named after the reason; the night-window =off_hours= bookends described under Credit clamps apply only to the working-day shape. The viewer takes =credit.default_start= on such a day without asking for a start or consulting the ledger. A partial leave day is a working day whose target is =contract.daily_target= less the hours taken.
 
 
 * 5. Ledger and Storage

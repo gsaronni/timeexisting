@@ -12,6 +12,8 @@ from functools import cache
 
 import holidays
 
+from timeexisting.domain.schedule import DayOff
+
 _COUNTRY = "DK"
 
 
@@ -87,6 +89,16 @@ class Calendar:
         if entry is None or entry.hours is None:
             return None
         return PartialDay(entry.day_class, entry.hours)
+
+    def day_off(self, day: date) -> DayOff | None:
+        """What `domain.schedule.build_day` takes off `day`: the whole day, a partial entry's hours, or `None`. A weekend is `None` too, since `build_day` knows it by itself."""
+        day_class = self.day_class(day)
+        if day_class is DayClass.WEEKEND:
+            return None
+        if day_class is not DayClass.WORKING:
+            return DayOff(day_class.value)
+        partial = self.partial_day(day)
+        return None if partial is None else DayOff(partial.day_class.value, partial.hours)
 
     def excluded(self, day: date) -> bool:
         """Whether no work is planned on `day` at all: the predicate `domain.week.remaining_week` takes."""

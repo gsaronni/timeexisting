@@ -12,7 +12,7 @@ from timeexisting import paths
 from timeexisting.config import loader
 from timeexisting.content.art import ART_DIR, MANIFEST
 from timeexisting.domain.resolver import resolve
-from timeexisting.domain.schedule import DayFlag, build_day
+from timeexisting.domain.schedule import DayFlag, DayOff, build_day
 from timeexisting.ui.app import _update
 from timeexisting.ui.layout import build_layout
 from timeexisting.ui.panels import day, header, week, year
@@ -123,6 +123,34 @@ def test_week_panel_renders_for_every_moment(case, moments, cfg):
 @pytest.mark.parametrize("case", _CASE_IDS)
 def test_day_panel_renders_for_every_moment(case, moments):
     assert _render_to_string(day.render(moments[case], THEME))
+
+
+@pytest.mark.parametrize(
+    ("label", "heading"),
+    [
+        ("helligdag", "PUBLIC HOLIDAY"),
+        ("ferie", "ON LEAVE"),
+        ("sygdom", "SICK DAY"),
+        ("sick", "SICK DAY"),
+        ("afspadsering", "COMPENSATORY LEAVE"),
+        ("fri", "UNPAID LEAVE"),
+        ("offsite", "OFFSITE"),
+    ],
+)
+def test_a_weekday_off_names_its_reason_and_never_calls_itself_a_weekend(cfg, label, heading):
+    plan = build_day(_MONDAY, time(8, 30), frozenset(), cfg, DayOff(label))
+    resolved = resolve(plan.start + timedelta(hours=10), plan)
+    shown = _render_to_string(day.render(resolved, THEME))
+    assert heading in shown
+    assert "WEEKEND" not in shown
+    status = _render_to_string(week.render(resolved, cfg, THEME))
+    assert "Weekend" not in status
+    assert "Day off" in status
+
+
+def test_the_weekend_still_calls_itself_a_weekend(moments, cfg):
+    assert "WEEKEND" in _render_to_string(day.render(moments["saturday"], THEME))
+    assert "Weekend" in _render_to_string(week.render(moments["saturday"], cfg, THEME))
 
 
 def test_working_panel_names_an_inferred_start(moments):

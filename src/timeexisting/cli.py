@@ -20,7 +20,7 @@ from timeexisting.content.phrases import pick
 from timeexisting.domain.clock import Clock, FixedClock, SystemClock
 from timeexisting.domain.day_start import DayStart, Provenance, resolve_day_start
 from timeexisting.domain.resolver import Resolved, resolve
-from timeexisting.domain.schedule import DayFlag, build_day
+from timeexisting.domain.schedule import FLAG_NAMES, DayFlag, build_day, is_day_off, with_flag
 from timeexisting.domain.timeline_view import (
     CollectorState,
     DayRow,
@@ -45,15 +45,6 @@ logger = logging.getLogger(__name__)
 _AT_FORMAT = "%Y-%m-%d %H:%M"
 _DATE_FORMAT = "%Y-%m-%d"
 _START_FORMAT = "%H:%M"
-
-_FLAG_NAMES: dict[str, DayFlag] = {
-    "no-lunch": DayFlag.NO_LUNCH,
-    "half-day": DayFlag.HALF_DAY,
-    "sick": DayFlag.SICK,
-    "offsite": DayFlag.OFFSITE,
-    "afspadsering": DayFlag.AFSPADSERING,
-    "fri": DayFlag.FRI,
-}
 
 # Fixed weekday-of-month used to build a demo month scenario; never lands
 # near a month boundary, so `day=15 + up to 2 days` never overflows.
@@ -86,11 +77,17 @@ def _date_type(value: str) -> date:
         raise argparse.ArgumentTypeError(f'must look like "2026-10-16": {error}') from error
 
 
-def _flag_type(value: str) -> DayFlag:
+_CLEAR_FLAGS = "none"
+
+
+def _flag_type(value: str) -> DayFlag | None:
+    """A day flag, or `None` for `none`, which clears those typed or recorded before it."""
+    if value == _CLEAR_FLAGS:
+        return None
     try:
-        return _FLAG_NAMES[value]
+        return FLAG_NAMES[value]
     except KeyError as error:
-        choices = ", ".join(sorted(_FLAG_NAMES))
+        choices = ", ".join([*sorted(FLAG_NAMES), _CLEAR_FLAGS])
         raise argparse.ArgumentTypeError(f"must be one of {choices}: {value!r}") from error
 
 
@@ -190,7 +187,9 @@ def build_parser() -> argparse.ArgumentParser:
         type=_flag_type,
         default=[],
         metavar="FLAG",
-        help=f"Apply a day flag; may be given more than once. One of: {', '.join(sorted(_FLAG_NAMES))}.",
+        help="Set a day flag for today and record it, so later launches keep it; may be given more than once. "
+        f"One of: {', '.join(sorted(FLAG_NAMES))}. The newest counts, except that no-lunch combines with the "
+        f"others; {_CLEAR_FLAGS} clears every flag of today.",
     )
 
     subparsers = parser.add_subparsers(dest="command")
@@ -313,6 +312,49 @@ def _record_start(start: time, detail: str, now: datetime, cfg: Config) -> None:
         logger.exception("could not record the day start")
 
 
+def _record_flag(flag: DayFlag, now: datetime, cfg: Config, *, clear: bool = False) -> None:
+    """Write a `dayflag`, source `user`, that sets or clears `flag` on `now`'s local day (roadmap section 4). A ledger that cannot be written loses the record, not the launch."""
+    host = paths.current_host()
+    event = Event.new(
+        ts=now.astimezone(UTC),
+        host=host,
+        profile=profile_for(host, cfg),
+        event=EventType.DAYFLAG,
+        source=Source.USER,
+        data={"flag": flag.spelling, "day": now.date().isoformat()} | ({"state": "off"} if clear else {}),
+    )
+    try:
+        store.append(event)
+    except OSError:
+        logger.exception("could not record the day flag %s", flag.spelling)
+
+
+def _day_flags(args: argparse.Namespace, cfg: Config, now: datetime) -> dict[date, frozenset[DayFlag]]:
+    """Every flagged day of this host's shard, with every `--flag` applied to `now`'s local day in the order typed. Only the difference from what the day holds is written to the ledger, and nothing under `--at`, where the run is a view of a fixed moment. A ledger that cannot be read holds no flags, so `--flag none` has none to clear in it, and `--flag` still applies to this launch."""
+    host = paths.current_host()
+    timeline = _replay_shard(host, cfg)
+    if timeline is None:
+        logger.error("could not read the ledger for the day flags")
+    entries = () if timeline is None else timeline.flagged_days
+    flags = {entry.day: entry.flags for entry in entries if entry.host == host}
+    today = now.date()
+    held = flags.get(today, frozenset())
+    wanted = held
+    for flag in args.flags:
+        wanted = frozenset() if flag is None else with_flag(wanted, flag)
+    if args.at is None:
+        left = held
+        for flag in wanted:
+            left = with_flag(left, flag)  # a flag that `wanted` replaces needs no clearing
+        for flag in DayFlag:
+            if flag in left - wanted:
+                _record_flag(flag, now, cfg, clear=True)
+            elif flag in wanted - held:
+                _record_flag(flag, now, cfg)
+    flags[today] = wanted
+    return flags
+
+
 def _prompt_start(cfg: Config, *, default: time | None = None, read=input, write=print) -> time:
     """Ask for the day's start. `default`, shown in brackets and taken on an empty answer, falls back to `credit.default_start`."""
     if default is None:
@@ -349,8 +391,9 @@ def _resolve_start(
     write=print,
     suggest: Callable[[datetime], DayStart | None] | None = None,
     record: Callable[[time, str], None] | None = None,
+    day_off: bool = False,
 ) -> DayStart:
-    """The day's start by roadmap section 4. `suggest` supplies it from the ledger (`_ledger_start`): a start recorded earlier today, else the first present instant of the typed timeline. `--start` wins over everything; otherwise the ledger's start is used whenever it has one, and only when it has none does the prompt ask, on a weekday between the night window and `credit.latest`, defaulting to `credit.default_start`. At any other hour the default is taken silently, as `inferred`. Weekends take the default without consulting the ledger.
+    """The day's start by roadmap section 4. `suggest` supplies it from the ledger (`_ledger_start`): a start recorded earlier today, else the first present instant of the typed timeline. `--start` wins over everything; otherwise the ledger's start is used whenever it has one, and only when it has none does the prompt ask, on a weekday between the night window and `credit.latest`, defaulting to `credit.default_start`. At any other hour the default is taken silently, as `inferred`. Weekends, and any day `day_off` says has no work planned, take the default without consulting the ledger.
 
     A `--start` or a typed or confirmed answer is a fact, and `record` writes it to the ledger as a `day_start` the moment it is given, except under `--at`, where the run is a view of a fixed moment and writes nothing."""
     suggest = suggest or (lambda moment: _ledger_start(moment, cfg))
@@ -363,7 +406,7 @@ def _resolve_start(
     if args.start is not None:
         resolved = DayStart(args.start, Provenance.FLAG)
         record(resolved.start, str(Provenance.FLAG))
-    elif now.date().weekday() >= 5:
+    elif day_off or now.date().weekday() >= 5:
         resolved = DayStart(cfg.credit.default_start, Provenance.INFERRED)
     elif (known := suggest(now)) is not None:
         resolved = known
@@ -388,10 +431,11 @@ def _start_or_exit(
     read=input,
     write=print,
     suggest: Callable[[datetime], DayStart | None] | None = None,
+    day_off: bool = False,
 ) -> DayStart:
     """`_resolve_start`, but Ctrl+C at the prompt exits quietly with a pack line and code 130 instead of a traceback. No Rich surface exists yet, so plain output is safe."""
     try:
-        return _resolve_start(args, cfg, now, read=read, write=write, suggest=suggest)
+        return _resolve_start(args, cfg, now, read=read, write=write, suggest=suggest, day_off=day_off)
     except KeyboardInterrupt:
         logger.info("start-time prompt interrupted")
         write("")  # the prompt left the cursor mid-line
@@ -504,6 +548,8 @@ def _row_text(row: DayRow, zone: ZoneInfo, day_end: datetime) -> str:
 
 def _event_text(event: Event, zone: ZoneInfo) -> str:
     detail = event.data.get("detail") or event.data.get("reason") or event.data.get("kind") or ""
+    if event.event is EventType.DAYFLAG:
+        detail = " ".join(event.data[key] for key in ("flag", "state") if key in event.data)
     return (
         pick("collect.timeline.event_row")
         .format(
@@ -670,8 +716,16 @@ def main(argv: list[str] | None = None) -> None:
 
     calendar = _load_calendar_or_exit(cfg)
     ensured = _start_collector(args)
-    start = _start_or_exit(args, cfg, _viewer_now(args), suggest=_suggestion(ensured, cfg))
-    flags = frozenset(args.flags)
+    now = _viewer_now(args)
+    today = now.date()
+    flags = _day_flags(args, cfg, now)
+    start = _start_or_exit(
+        args,
+        cfg,
+        now,
+        suggest=_suggestion(ensured, cfg),
+        day_off=is_day_off(today, flags[today], calendar.day_off(today)),
+    )
     clock, label = _build_clock(args)
     with key_source() as keys:
         run(
@@ -684,5 +738,6 @@ def main(argv: list[str] | None = None) -> None:
             spawn_failed=ensured is not None and ensured.failed,
             start_inferred=start.provenance is Provenance.INFERRED,
             excluded=calendar.excluded,
+            day_off=calendar.day_off,
             keys=keys,
         )

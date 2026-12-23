@@ -140,7 +140,7 @@ def test_run_still_ends_on_ctrl_c_from_the_sleep_seam_with_keys_wired(cfg, monke
 
     monkeypatch.setattr(app.time, "sleep", fake_sleep)
     with keys.key_source(_NotATerminal()) as poll:
-        app.run(clock, cfg, time(8, 30), frozenset(), console=console, keys=poll)
+        app.run(clock, cfg, time(8, 30), {}, console=console, keys=poll)
 
     assert sleep_calls == [1.0]
     assert "liberated" in console.file.getvalue()

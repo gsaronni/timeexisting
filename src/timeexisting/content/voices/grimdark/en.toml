@@ -113,6 +113,7 @@ footer = ["Only {days_left} days left to endure this year..."]
 panel_title = ["WEEKLY SOUL DRAIN"]
 workday_status = ["{percent}% of the workweek complete"]
 weekend_status = ["Weekend: A brief respite in the void"]
+day_off_status = ["Day off: The void asks nothing of you today"]
 
 [week.footer]
 countdown = ["Only {days_left} more days until temporary weekend freedom..."]
@@ -123,6 +124,21 @@ sunday = ["The abyss of Monday looms just hours away..."]
 heading = ["🌈 WEEKEND VIBES"]
 footer = ["Time is a construct. Waste it wisely."]
 panel_title = ["EXISTENTIAL WEEKEND MODE"]
+
+[day_off]
+panel_title = ["EXISTENTIAL DAY OFF"]
+
+[helligdag]
+heading = ["PUBLIC HOLIDAY"]
+
+[ferie]
+heading = ["ON LEAVE"]
+
+[fri]
+heading = ["UNPAID LEAVE"]
+
+[offsite]
+heading = ["OFFSITE"]
 
 [sick]
 heading = ["🤒 SICK DAY"]

@@ -245,7 +245,7 @@ def test_the_dashboard_shows_the_week_without_its_holidays(cfg, monkeypatch):
 
     monkeypatch.setattr(app.time, "sleep", stop)
     screen = Console(file=StringIO(), force_terminal=True, width=200)
-    app.run(clock, cfg, time(8, 30), frozenset(), console=screen, excluded=Calendar().excluded)
+    app.run(clock, cfg, time(8, 30), {}, console=screen, excluded=Calendar().excluded)
     shown = Console(file=StringIO(), width=200, record=True, legacy_windows=False)
     shown.print(layout["main"]["left"]["week"].renderable)
     text = shown.export_text()

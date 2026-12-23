@@ -25,9 +25,11 @@ _ANIMATION_FRAMES = ("|", "/", "-", "\\")
 _WEEKEND_ACTIVITIES = ("gaming", "intimate", "reading", "sleep", "surf", "mtb", "fencing", "chess")
 _WEEKEND_ACTIVITY_PERIOD_SECONDS = 30
 
-# Off-day flags with dedicated content; the rest (weekend, offsite, fri)
-# fall back to the weekend activity pool for now.
-_OFF_DAY_DEDICATED_LABELS = frozenset({"sick", "afspadsering"})
+# Off-day labels with a message of their own, by the pack table that holds
+# it: the calendar's `sygdom` is the `sick` flag's day. The rest (weekend,
+# helligdag, ferie, fri, offsite) have a heading and take their message from
+# the weekend activity pool for now.
+_OFF_DAY_DEDICATED = {"sick": "sick", "sygdom": "sick", "afspadsering": "afspadsering"}
 
 
 def render(resolved: Resolved, theme: Theme, *, start_inferred: bool = False) -> Panel:
@@ -58,15 +60,16 @@ def _segment_label(segment: Segment) -> str:
 
 def _render_off_day(resolved: Resolved, theme: Theme) -> Panel:
     label = resolved.segment.label
-    if label in _OFF_DAY_DEDICATED_LABELS:
-        heading = pick(f"{label}.heading")
-        message = pick(f"{label}.message")
+    dedicated = _OFF_DAY_DEDICATED.get(label)
+    if dedicated is not None:
+        heading = pick(f"{dedicated}.heading")
+        message = pick(f"{dedicated}.message")
         art = None
     else:
         index = int(resolved.now.timestamp()) // _WEEKEND_ACTIVITY_PERIOD_SECONDS % len(_WEEKEND_ACTIVITIES)
         activity = _WEEKEND_ACTIVITIES[index]
         art = load_art(activity)
-        heading = pick("weekend.heading")
+        heading = pick(f"{label}.heading")
         message = pick(f"weekend_activity.{activity}.message")
 
     content = Table.grid(padding=1)
@@ -79,7 +82,7 @@ def _render_off_day(resolved: Resolved, theme: Theme) -> Panel:
 
     return Panel(
         content,
-        title=pick("weekend.panel_title"),
+        title=pick("weekend.panel_title" if label == "weekend" else "day_off.panel_title"),
         border_style=theme.phase["weekend"],
         expand=True,
     )

@@ -78,7 +78,95 @@ def test_the_figures_and_one_line_per_day(capsys):
         "  afspadsering debit -07:24:00",
         "Thu 2026-10-15  credited 07:24:00  target 07:24:00  +00:00:00  off hours 02:00:00",
         "Fri 2026-10-16  credited 01:30:00  target 01:30:00  +00:00:00  so far",
+        "Today ends at 16:24, projected 16:24, drift 00:00:00",
     ]
+
+
+def test_todays_drift_and_the_recovery_follow_the_daily_lines(capsys):
+    """Seen on Tuesday at 15:00: 15m short on Monday and 29m of downtime while unlocked today, so 44m over four days."""
+    _config("[balance]\nopening_date = 2026-10-12\n")
+    _write(_t(12, 0, 0), EventType.COLLECTOR_START, Source.COLLECTOR, reason="launch")
+    _work(12, (8, 30), (16, 9))  # 15m short.
+    _work(13, (8, 30), None)
+    _write(_t(13, 14, 2), EventType.COLLECTOR_STOP, Source.COLLECTOR, reason="unclean")
+    _write(_t(13, 14, 31), EventType.COLLECTOR_START, Source.COLLECTOR, reason="launch")
+    _work(13, (14, 31), (16, 24))
+    lockfile.acquire("collector")
+    assert _balance(capsys, "2026-10-13 15:00")[-2:] == [
+        "Today ends at 16:24, projected 16:53, drift 00:29:00",
+        "Recovery: 11m a day over the 4 working days left",
+    ]
+    assert _balance(capsys, "2026-10-16 09:00")[-1].startswith("Recovery: ")
+    assert _balance(capsys, "2026-10-16 12:00")[-1].startswith("Recovery: ")
+
+
+@pytest.mark.parametrize(
+    ("at", "line"),
+    [
+        ("17:00", "Today ends at 16:24, projected 17:24, drift 01:00:00"),
+        ("18:00", "Today ended at 16:24, 1h00m short, drift 01:00:00"),
+    ],
+)
+def test_a_day_left_early_names_no_time_that_has_passed(capsys, at, line):
+    _config("[balance]\nopening_date = 2026-10-16\n")
+    _write(_t(16, 0, 0), EventType.COLLECTOR_START, Source.COLLECTOR, reason="launch")
+    _work(16, (8, 30), (15, 24))
+    assert _balance(capsys, f"2026-10-16 {at}")[-1] == line
+
+
+def test_the_shortfall_is_rounded_up_to_the_minute(capsys):
+    _config("[balance]\nopening_date = 2026-10-16\n")
+    _write(_t(16, 0, 0), EventType.COLLECTOR_START, Source.COLLECTOR, reason="launch")
+    _write(_t(16, 8, 30, 45), EventType.UNLOCK)
+    _write(_t(16, 16, 24), EventType.LOCK)
+    assert _balance(capsys, "2026-10-16 18:00")[-1] == "Today ended at 16:24, 0h01m short, drift 00:00:45"
+
+
+def test_a_projected_end_after_credit_latest_says_what_that_means(capsys):
+    _config('[credit]\nlatest = 17:30:00\n[balance]\nopening_date = 2026-10-16\nopening = "+0h00m"\n')
+    _write(_t(16, 0, 0), EventType.COLLECTOR_START, Source.COLLECTOR, reason="launch")
+    _work(16, (8, 30), None)
+    _write(_t(16, 12, 0), EventType.COLLECTOR_STOP, Source.COLLECTOR, reason="unclean")
+    _write(_t(16, 13, 30), EventType.COLLECTOR_START, Source.COLLECTOR, reason="launch")
+    _work(16, (13, 30), None)
+    lockfile.acquire("collector")
+    assert _balance(capsys, "2026-10-16 14:00")[3] == (
+        "Today ends at 16:24, projected 17:54, drift 01:30:00. "
+        "Time after 17:30 only counts once answered as work"
+    )
+
+
+@pytest.mark.parametrize(
+    ("back", "line"),
+    [
+        (
+            (11, 52),
+            "Lunch  11:04 -> 11:52   deducted 30m   (actual 48m, 18m the ledger is generously ignoring)",
+        ),
+        ((11, 24), "Lunch  11:04 -> 11:24   deducted 30m   (actual 20m, 10m donated to the ledger)"),
+        (
+            (11, 34),
+            "Lunch  11:04 -> 11:34   deducted 30m   (actual 30m, to the minute, which is its own kind of sad)",
+        ),
+    ],
+)
+def test_the_lunch_is_commentary_and_the_deduction_stays(capsys, back, line):
+    _config("[balance]\nopening_date = 2026-10-12\n")
+    _write(_t(12, 0, 0), EventType.COLLECTOR_START, Source.COLLECTOR, reason="launch")
+    _work(12, (8, 30), (11, 4))
+    lockfile.acquire("collector")
+    assert not any(text.startswith("Lunch") for text in _balance(capsys, "2026-10-12 11:20"))
+    _work(12, back, None)
+    out = _balance(capsys, "2026-10-12 13:00")
+    assert out[-1] == line
+    assert "credited 04:00:00  target 04:00:00" in out[2]
+
+
+def test_the_one_day_left_has_its_own_words(capsys):
+    _config("[balance]\nopening_date = 2026-10-15\n")
+    _write(_t(15, 0, 0), EventType.COLLECTOR_START, Source.COLLECTOR, reason="launch")
+    _work(15, (8, 30), (15, 24))
+    assert _balance(capsys, "2026-10-16 07:30")[-1] == "Recovery: 60m on the one working day left"
 
 
 def _seconds(text: str) -> int:

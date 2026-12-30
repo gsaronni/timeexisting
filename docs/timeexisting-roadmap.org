@@ -11,7 +11,7 @@
 
 *Purpose of this file:* a specification an agent implements against, phase by phase. Sections 1 to 15 are settled constraints. Section 16 is the build order. Section 18 is the only part still open.
 
-*Last revised:* week 52, 23 December 2026 (phase 4 step 2: the format of =calendar.toml= and the class of a day, section 11; step 3: day flags in the ledger and the calendar in the day's plan, section 4; step 4: what bounds an absence, section 7, and the details of credited time, section 9; step 5: the growing lunch deduction and the details of the balances, section 9, and =te balance=, section 3).
+*Last revised:* week 53, 30 December 2026 (phase 4 step 6: which absence is the lunch, section 7, the details of the projected end, the lunch and the recovery estimate, section 9, their lines in =te balance=, section 3, and the =observed_= keys of =[lunch]=, section 15; earlier, phase 4 step 2: the format of =calendar.toml= and the class of a day, section 11; step 3: day flags in the ledger and the calendar in the day's plan, section 4; step 4: what bounds an absence, section 7, and the details of credited time, section 9; step 5: the growing lunch deduction and the details of the balances, section 9, and =te balance=, section 3).
 
 
 * 1. Purpose and Scope
@@ -93,7 +93,7 @@ The dashboard is not open all day. The collector must survive the terminal closi
 
 =te= (viewer), =te collect=, =te collect status=, =te collect stop=, =te collect timeline=, =te config=, =te balance=, =te classify=, =te stats=, =te edit=, =te day=, =te demo=, =te content lint=.
 
-=te balance= (phase 4) prints the week balance and the lifetime balance (section 9) as plain text, plus one line per day of the current week. An =afspadsering= day's line shows the debit it makes to the lifetime balance, so the lifetime balance always equals =balance.opening= plus the sum of the daily lines since =balance.opening_date=. Every signed figure on a line belongs to that sum, and the balance alone to the week's. A line also shows the day's withheld time and off-hours, which are in neither. It reads this host's shard, writes nothing and needs no running collector; =te --at "YYYY-MM-DD HH:MM" balance= gives the figures as of another moment. A ledger that cannot be read is an error, never a deficit.
+=te balance= (phase 4) prints the week balance and the lifetime balance (section 9) as plain text, plus one line per day of the current week. An =afspadsering= day's line shows the debit it makes to the lifetime balance, so the lifetime balance always equals =balance.opening= plus the sum of the daily lines since =balance.opening_date=. Every signed figure on a line belongs to that sum, and the balance alone to the week's. A line also shows the day's withheld time and off-hours, which are in neither. Below the daily lines come today's nominal and projected end with the drift, the observed lunch, and the recovery estimate (section 9), each only when there is one. It reads this host's shard, writes nothing and needs no running collector; =te --at "YYYY-MM-DD HH:MM" balance= gives the figures as of another moment. A ledger that cannot be read is an error, never a deficit.
 
 =te classify= (phase 4) walks the classification queue (section 7) oldest first, as =c= does on the dashboard, and appends one =classify= event per answer. It needs no dashboard and no running collector.
 
@@ -387,12 +387,12 @@ An absence is a maximal run of =away=, =asleep=, =off= and =unevidenced= interva
 | 25m to under 35m | =meeting= | Never |
 | 35m to under 55m | =break_long= | Never |
 | 55m to 65m, both included | =meeting= | Never |
-| =lunch.min_minutes= (10m) or more, first to overlap 11:00 to 11:30 | =lunch= | Never |
+| =lunch.min_minutes= (10m) or more, the one that overlaps 10:50 to 11:40 the most | =lunch= | Never |
 | over 65m (=absence.ask_above=), not lunch | =unknown=, paid | Queued |
 | Collector downtime while unlocked | =unknown=, uncredited until answered | Queued, affects arithmetic |
 | Presence outside the credit window on a working day | =off_hours=, uncredited until answered | Queued once per day, affects arithmetic: was it work? |
 
-Lunch is tested first, so a long absence that qualifies as lunch is never queued. Each band includes its lower bound; exactly 65 minutes is still =meeting=, and only over 65 is =unknown=.
+Lunch is tested first, so a long absence that qualifies as lunch is never queued. A day has one lunch at most: of the absences long enough, the one with the most time between =lunch.observed_start= and =lunch.observed_end= (10:50 to 11:40), the earlier one on a tie. A meeting that ends at 10:55 or starts at 11:35 therefore does not take the place of the lunch beside it. These hours only name the lunch: the deduction and the day's plan follow =lunch.window_start= and =lunch.window_end=. Each band includes its lower bound; exactly 65 minutes is still =meeting=, and only over 65 is =unknown=.
 
 Inferred presence credits like observed presence. It is reconstructed from the System and Winlogon logs or carried across a restart shorter than =absence.micro_max= (section 8), which is not invention; the viewer still renders it differently. Only =downtime= while unlocked is withheld. At step 0 inferred presence was 210 minutes against 13380 observed over seven weeks.
 
@@ -514,15 +514,27 @@ Deduction fixed at 30m, taken as the time after 11:00 accrues (credited time, ab
 Lunch  11:04 -> 11:52   deducted 30m   (actual 48m, 18m the ledger is generously ignoring)
 #+end_src
 
+The lunch shown is the absence section 7 classes as =lunch=, once it is over. A day without one has no such line, and the deduction is taken all the same.
+
 ** End-time drift
 
-=nominal_end= never moves. =projected_end= does: it is =nominal_end= plus the day's withheld time plus any shortfall, the scheduled paid time already elapsed that is neither credited nor withheld. Answering a withheld =downtime= with =work= brings it back; any other answer turns the withheld time into shortfall and leaves =projected_end= where it was. Both ends are shown; the target is annotated, never relocated. Drift is =projected_end= minus =nominal_end=.
+=nominal_end= never moves. =projected_end= does: it is the moment the day's credit reaches its target if the user stays. In the ordinary cases that is =nominal_end= plus the day's withheld time plus any shortfall, the scheduled paid time already elapsed that is neither credited nor withheld. Answering a withheld =downtime= with =work= brings it back; any other answer turns the withheld time into shortfall and leaves =projected_end= where it was. Both ends are shown, while the projected one is still of use (below); the target is annotated, never relocated. Drift is =projected_end= minus =nominal_end=.
 
 | Drift past nominal | Colour |
 |---|---|
-| 0 to 30m | green |
-| 31m to 50m | amber |
-| 50m+ | crimson |
+| up to 30m, included (=drift.green_max=) | green |
+| over 30m, up to 50m included (=drift.amber_max=) | amber |
+| over 50m | crimson |
+
+Details, as built in phase 4 step 6 (=domain/day_end.py=):
+
+- While the user keeps working, =projected_end= is the moment the day's credit reaches its target. A hole that credited time has followed counts in full, so it does not shrink again after =nominal_end= as the user makes up for it, and the half hour of lunch inside a =downtime= counts too.
+- A hole that opens after the target was reached moves nothing, withheld or not.
+- The time since the last credit counts only for the scheduled paid time in it, so for a user who left an hour early =projected_end= stays an hour past =nominal_end= for the rest of the day.
+- Today's credit stands still during an absence, so =projected_end= drifts while the user is away and returns at the unlock.
+- Credit from before a typed start makes up for lost time, but =projected_end= is never earlier than =nominal_end=.
+- Once =projected_end= has passed with the target not reached, no time is shown for it. What is shown is how much the day is short, the target less what is credited, rounded up to the minute. The drift stays as it is.
+- While =projected_end= is still ahead but later than =credit.latest=, its line says that the time after =credit.latest= only counts once answered as work.
 
 ** Balances
 
@@ -548,7 +560,9 @@ Details, as built in phase 4 step 5 (=domain/balance.py=):
 
 ** Recovery estimate
 
-When the week balance is negative: =deficit / remaining_working_days=, shown as minutes per day, with holidays and leave from the calendar not counted as remaining days. Suppressed on Friday afternoon.
+When the week balance is negative: =deficit / remaining_working_days=, shown as minutes per day, with holidays and leave from the calendar not counted as remaining days.
+
+As built in phase 4 step 6: the minutes are rounded up. Today counts as a remaining day until its =nominal_end=, Friday like any other day, and a partial leave day counts as a whole one. With no working day left there is no estimate.
 
 ** Leaving early
 
@@ -699,6 +713,8 @@ window_start = 11:00:00
 window_end   = 11:30:00
 deduction    = "30m"
 min_minutes  = 10
+observed_start = 10:50:00
+observed_end   = 11:40:00
 
 [credit]
 earliest      = 07:00:00
@@ -741,6 +757,8 @@ palette    = "grimdark"
 default = "fun"
 hosts   = { "EXAMPLE-HOST" = "work" }
 #+end_src
+
+In =[lunch]=, =window_start= and =window_end= place the lunch in the day's plan and say from when the deduction is taken. =observed_start= and =observed_end= only say which absence was the lunch (section 7); changing them changes no figure of the credit.
 
 =[balance]= arrives in phase 4 and opens the lifetime balance (section 9). =opening_date= is a TOML date, the first day the ledger is trusted. =opening= is a signed duration, such as ="+1h30m"= or ="-0h45m"=, read by a parser of its own because every other duration takes no sign. The values above are the packaged defaults; a user's own values live in their =config.toml=, never in a committed file.
 

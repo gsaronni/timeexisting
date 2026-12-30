@@ -60,3 +60,9 @@ unevidenced = "dark_orange3"
 low  = "red"
 mid  = "yellow"
 high = "green"
+
+# Drift of the projected end past the nominal one (roadmap section 9). The bands are `[drift]` in the config.
+[drift]
+green   = "green"
+amber   = "orange1"
+crimson = "red3"

@@ -62,10 +62,14 @@ class ContractConfig:
 
 @dataclass(frozen=True, slots=True)
 class LunchConfig:
+    """`window_start` and `window_end` place the lunch in the day's plan and start the deduction. `observed_start` and `observed_end` only say which absence was the lunch."""
+
     window_start: time
     window_end: time
     deduction: timedelta
     min_minutes: int
+    observed_start: time
+    observed_end: time
 
 
 @dataclass(frozen=True, slots=True)

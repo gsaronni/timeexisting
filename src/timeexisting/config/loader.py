@@ -101,6 +101,8 @@ def _build_lunch(table: dict) -> LunchConfig:
         window_end=parse_clock_time(_field(table, "window_end", "lunch")),
         deduction=parse_duration(_field(table, "deduction", "lunch")),
         min_minutes=int(_field(table, "min_minutes", "lunch")),
+        observed_start=parse_clock_time(_field(table, "observed_start", "lunch")),
+        observed_end=parse_clock_time(_field(table, "observed_end", "lunch")),
     )
 
 

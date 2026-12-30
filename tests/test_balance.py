@@ -16,6 +16,8 @@ from timeexisting.domain.balance import (
     day_balances,
     in_week_of,
     lifetime_balance,
+    outlook,
+    recovery,
     remaining_week,
     week_balance,
 )
@@ -357,3 +359,145 @@ def test_a_sick_day_is_credited_and_not_left_to_do(books, cfg):
 def test_days_before_the_opening_are_not_work_left_to_do(books, opened):
     seen = books(now=_t(14, 7, 0), begun=None)
     assert remaining_week(seen, opened(date(2026, 10, 14))) == 3 * _DAY
+
+
+# Today's outlook
+
+
+def test_the_outlook_has_both_ends_the_drift_and_the_lunch(books, cfg):
+    # Lunch of 48m, then 29m of downtime while unlocked.
+    events = [
+        *_full(12)[:1],
+        lock(_t(12, 11, 4)),
+        unlock(_t(12, 11, 52)),
+        stop(_t(12, 14, 2), "unclean"),
+        start(_t(12, 14, 31)),
+        unlock(_t(12, 14, 31)),
+    ]
+    seen = outlook(books(*events, now=_t(12, 15, 0)), cfg)
+    assert f"{seen.nominal_end:%H:%M} {seen.projected_end:%H:%M}" == "16:24 16:53"
+    assert (seen.drift, seen.lunch.duration, seen.deduction) == (_hm(0, 29), _hm(0, 48), _hm(0, 30))
+
+
+def test_the_drift_is_in_whole_seconds(books, cfg):
+    late = unlock(_t(12, 8, 30) + timedelta(seconds=45, microseconds=600000))
+    assert outlook(books(late, now=_t(12, 9, 0)), cfg).drift == timedelta(seconds=45)
+
+
+def _down(day: int, begin: tuple[int, int], back: tuple[int, int]) -> list[Event]:
+    """The collector gone from `begin` to `back`, the session unlocked throughout."""
+    return [stop(_t(day, *begin), "unclean"), start(_t(day, *back)), unlock(_t(day, *back))]
+
+
+def test_a_day_left_early_is_short_once_its_projected_end_has_passed(books, cfg):
+    # Gone at 15:24, an hour short: projected 17:24.
+    left = [*_full(12)[:1], lock(_t(12, 15, 24))]
+    for clock, short in (((17, 0), None), ((17, 24), None), ((17, 25), _hm(1)), ((23, 0), _hm(1))):
+        seen = outlook(books(*left, now=_t(12, *clock)), cfg)
+        assert (seen.short, seen.drift) == (short, _hm(1))
+
+
+def test_a_day_whose_target_is_reached_is_never_short(books, cfg):
+    # Present until 17:30 with 29m of downtime: the target is reached at 16:53.
+    events = [*_full(12)[:1], *_down(12, (14, 2), (14, 31)), lock(_t(12, 17, 30))]
+    for clock in ((16, 52), (16, 53), (17, 0), (22, 0)):
+        assert outlook(books(*events, now=_t(12, *clock)), cfg).short is None
+
+
+def test_the_shortfall_is_what_the_days_line_owes(books, cfg):
+    # 29m of downtime, gone at 16:00: 6h31m credited. With 2h of leave the target is 2h less and so is the end.
+    events = [*_full(12)[:1], *_down(12, (14, 2), (14, 31)), lock(_t(12, 16, 0))]
+    seen = books(*events, now=_t(12, 22, 0))
+    (monday,) = day_balances(seen, _MONDAY, cfg)
+    assert outlook(seen, cfg).short == -monday.balance == _hm(0, 53)
+    leave = (_leave(DayClass.FERIE, _MONDAY, hours=_hm(2)),)
+    partial = books(*_full(12)[:1], lock(_t(12, 14, 0)), now=_t(12, 22, 0), leave=leave)
+    (monday,) = day_balances(partial, _MONDAY, cfg)
+    assert outlook(partial, cfg).short == -monday.balance == _hm(0, 24)
+
+
+def test_an_end_after_the_credit_window_is_marked_while_it_is_ahead(books, cfg):
+    # 3h of downtime put the end at 19:24; 2h36m put it at 19:00 exactly.
+    late = [*_full(12)[:1], *_down(12, (12, 0), (15, 0))]
+    for clock in ((15, 0), (19, 10)):
+        seen = outlook(books(*late, now=_t(12, *clock)), cfg)
+        assert (f"{seen.projected_end:%H:%M}", seen.past_latest, seen.short) == ("19:24", True, None)
+    over = outlook(books(*late, now=_t(12, 19, 30)), cfg)
+    assert (over.past_latest, over.short) == (False, _hm(0, 24))
+    exact = [*_full(12)[:1], *_down(12, (12, 0), (14, 36))]
+    seen = outlook(books(*exact, now=_t(12, 15, 0)), cfg)
+    assert (f"{seen.projected_end:%H:%M}", seen.past_latest) == ("19:00", False)
+
+
+def test_a_late_nominal_end_is_not_marked_once_the_target_is_reached(books, cfg):
+    # Present from 08:30 with a start typed as 12:00, so a nominal end at 19:54, and the target reached at 16:24.
+    seen = [outlook(books(*_full(12)[:1], now=_t(12, *c), begun=time(12)), cfg) for c in ((16, 0), (17, 0))]
+    assert [entry.past_latest for entry in seen] == [True, False]
+
+
+def test_a_day_without_an_end_has_no_outlook(books, cfg, opened):
+    now = _t(12, 10, 0)
+    assert outlook(books(now=now, begun=None), cfg) is None
+    assert outlook(books(now=now, leave=(_leave(DayClass.FERIE, _MONDAY),)), cfg) is None
+    assert outlook(books(now=now, flags={_MONDAY: frozenset({DayFlag.SICK})}), cfg) is None
+    assert outlook(books(now=_t(17, 10, 0)), cfg) is None
+    assert outlook(books(now=now), opened(date(2026, 10, 13))) is None
+
+
+# The recovery estimate
+
+
+@pytest.mark.parametrize(
+    ("now", "expected"),
+    [
+        (_t(12, 9, 0), (12, 5)),
+        (_t(12, 16, 23), (12, 5)),
+        (_t(12, 16, 24), (15, 4)),  # Monday is over.
+        (_t(13, 7, 0), (15, 4)),
+        (_t(14, 12, 0), (20, 3)),
+        (_t(15, 20, 0), (60, 1)),
+        (_t(16, 12, 0), (60, 1)),
+        (_t(16, 16, 23), (60, 1)),  # Friday counts until its nominal end, like any other day.
+        (_t(16, 16, 24), None),
+        (_t(17, 9, 0), None),
+        (_t(18, 9, 0), None),
+    ],
+)
+def test_an_hour_short_is_spread_over_the_working_days_left(books, cfg, now, expected):
+    found = recovery(books(now=now), -_hm(1), cfg)
+    assert (None if found is None else (found.minutes, found.days)) == expected
+
+
+@pytest.mark.parametrize("balance", [_ZERO, _hm(1)])
+def test_nothing_owed_needs_no_recovery(books, cfg, balance):
+    assert recovery(books(now=_t(13, 9, 0)), balance, cfg) is None
+
+
+def test_the_minutes_are_rounded_up(books, cfg):
+    now = _t(14, 9, 0)
+    assert recovery(books(now=now), -_hm(0, 40), cfg).minutes == 14
+    assert recovery(books(now=now), -_hm(0, 45), cfg).minutes == 15
+    assert recovery(books(now=now), -timedelta(seconds=1), cfg).minutes == 1
+
+
+def test_leave_and_flags_are_not_days_left_and_a_partial_day_is(books, cfg):
+    leave = (
+        _leave(DayClass.FERIE, date(2026, 10, 15)),
+        _leave(DayClass.FERIE, _FRIDAY, hours=_hm(3)),
+    )
+    now = _t(13, 9, 0)
+    assert recovery(books(now=now, leave=leave), -_hm(1), cfg).days == 3
+    sick = {date(2026, 10, 13): frozenset({DayFlag.SICK})}
+    assert recovery(books(now=now, leave=leave, flags=sick), -_hm(1), cfg).days == 2
+
+
+def test_a_holiday_is_not_a_day_left(books, cfg):
+    # Friday 1 January 2027: on Thursday evening nothing is left.
+    assert recovery(books(now=_t(28, 9, 0, month=12)), -_hm(1), cfg).days == 4
+    assert recovery(books(now=_t(31, 20, 0, month=12)), -_hm(1), cfg) is None
+
+
+def test_a_weekday_outside_the_contract_is_not_a_day_left(books, cfg):
+    four_days = replace(cfg, contract=replace(cfg.contract, working_days=("mon", "tue", "wed", "thu")))
+    assert recovery(books(now=_t(15, 16, 23)), -_hm(1), four_days).days == 1
+    assert recovery(books(now=_t(15, 16, 24)), -_hm(1), four_days) is None

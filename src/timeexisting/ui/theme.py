@@ -6,8 +6,11 @@ content/palettes/<name>.toml. Nothing outside this module names a colour.
 
 import tomllib
 from dataclasses import dataclass
+from datetime import timedelta
 from functools import cache
 from importlib.resources import files
+
+from timeexisting.config.models import DriftConfig
 
 DEFAULT_PALETTE = "grimdark"
 
@@ -60,6 +63,17 @@ class Theme:
     progress_low: str
     progress_mid: str
     progress_high: str
+    drift_green: str
+    drift_amber: str
+    drift_crimson: str
+
+    def drift_color(self, drift: timedelta, bands: DriftConfig) -> str:
+        """The colour of a drift past the nominal end by the bands of `[drift]`, each of which includes its upper bound."""
+        if drift <= bands.green_max:
+            return self.drift_green
+        if drift <= bands.amber_max:
+            return self.drift_amber
+        return self.drift_crimson
 
     def progress_color(self, percentage: int) -> str:
         if percentage < 33:
@@ -77,6 +91,7 @@ def load_theme(name: str = DEFAULT_PALETTE) -> Theme:
     data = _load_palette(name)
     roles = data.get("roles", {})
     progress = data.get("progress", {})
+    drift = data.get("drift", {})
     weekday = {int(key): value for key, value in data.get("weekday", {}).items()}
     return Theme(
         header_border=roles.get("header_border", "white"),
@@ -106,4 +121,7 @@ def load_theme(name: str = DEFAULT_PALETTE) -> Theme:
         progress_low=progress.get("low", "red"),
         progress_mid=progress.get("mid", "yellow"),
         progress_high=progress.get("high", "green"),
+        drift_green=drift.get("green", "green"),
+        drift_amber=drift.get("amber", "orange1"),
+        drift_crimson=drift.get("crimson", "red3"),
     )

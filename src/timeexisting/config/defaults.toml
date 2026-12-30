@@ -16,6 +16,9 @@ window_start = 11:00:00
 window_end   = 11:30:00
 deduction    = "30m"
 min_minutes  = 10
+# The lunch as it was: the absence of min_minutes or more that overlaps these hours the most. Commentary only.
+observed_start = 10:50:00
+observed_end   = 11:40:00
 
 [credit]
 earliest      = 07:00:00

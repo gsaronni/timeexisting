@@ -19,7 +19,7 @@ Phase boundaries are git tags: =phase-0=, =phase-1=, and so on. =git log --oneli
 | 1 | complete | =phase-1= | prompt at =docs/phase-1-prompt.md= |
 | 2 | complete | =phase-2= | prompt at =docs/phase-2-prompt.md= |
 | 3 | complete | =phase-3= | prompt at =docs/phase-3-prompt.md=; tagged at v0.3.0, post-tag releases v0.3.1 to v0.3.3; closed 9 November 2026 |
-| 4 | in progress | | prompt at =docs/phase-4-prompt.md=; steps 0 and 1 done 17 December 2026, steps 2 and 3 on 22 December 2026, steps 4 and 5 on 23 December 2026 |
+| 4 | in progress | | prompt at =docs/phase-4-prompt.md=; steps 0 and 1 done 17 December 2026, steps 2 and 3 on 22 December 2026, steps 4 and 5 on 23 December 2026, step 6 on 30 December 2026 |
 | 5 | | | |
 | 6 | | | |
 | 7 | | | |
@@ -27,6 +27,54 @@ Phase boundaries are git tags: =phase-0=, =phase-1=, and so on. =git log --oneli
 | 9 | | | |
 
 * Entries
+
+** 2026-12-30, phase 4 step 6: projected end, drift, recovery estimate, lunch commentary
+
+*Asked:* step 6 of =docs/phase-4-prompt.md= only, on =feat/phase-4-step-6=, with example figures to check by hand. The prod ledger and config are neither read nor written. Then stop for review.
+
+*Done:*
+- =domain/day_end.py=, pure: =projected_end=, the nominal end plus the time lost since the start.
+- =domain/classify.py=, pure: the merged absences and the lunch among them. Step 7 adds the other classes here.
+- =domain/balance.py=: =outlook= (today's two ends, drift, lunch) and =recovery=.
+- =domain/credit.py=: =credited_spans=, split out of =credit_day= so that the credit, the projected end and the absences share one rule. No credit changes.
+- =ui/theme.py= and the palette: =drift_color= with the bands of =[drift]=. Nothing on the dashboard uses it until step 9.
+- =te balance= prints the new figures below the daily lines. Roadmap sections 3 and 9.
+- A synthetic week with =ferie= on Thursday. Monday 08:30 to 16:09. Tuesday 08:30 to 16:53 with a lunch from 11:04 to 11:52 and 29m of downtime while unlocked from 14:02. Wednesday 08:30 to 15:24. Friday from 08:30.
+
+| Seen at | Week | Projected end (nominal 16:24) | Drift | Recovery |
+|---|---|---|---|---|
+| Tue 15:00 | -0:44 | 16:53 | 0:29 | 15m a day over 3 days |
+| Tue 17:00 | -0:15 | 16:53 | 0:29 | 8m a day over 2 days |
+| Wed 18:00 | -1:15 | none, 1h00m short | 1:00 | 75m on 1 day |
+| Fri 11:00 | -1:15 | 16:24 | 0:00 | 75m on 1 day |
+| Fri 12:00 | -1:15 | 16:24 | 0:00 | 75m on 1 day |
+| Fri 16:24 | -1:15 | 16:24 | 0:00 | none, the week's last day is over |
+
+- 1794 tests collected (1687 before), 1792 passed and the 2 POSIX cases skipped on Windows; =ruff format --check .= and =ruff check .= clean. One test checks the projected end against the credit itself, minute by minute. Forty faults put into a copy of the package, one at a time, were each caught. An earlier round of them found a defect, now fixed: with a start typed later than the first presence, leaving early gave an end that was too early.
+
+*Decided after review:*
+1. Once the projected end has passed with the target not reached, =te balance= shows how much the day is short instead of a time, and the drift stays. As first built, Wednesday at 18:00 showed a projected end of 17:24.
+2. A projected end after =credit.latest= says on its line that the time after it only counts once answered as work.
+3. The recovery estimate is not suppressed on Friday afternoon. It shows until the nominal end, like on any other day.
+4. The lunch is the absence of at least =lunch.min_minutes= that overlaps 10:50 to 11:40 the most, the earlier one on a tie, and no longer the first to overlap 11:00 to 11:30. The hours are config keys of their own, =lunch.observed_start= and =lunch.observed_end=. The deduction and the day's plan do not change.
+5. Confirmed as built: the projected end is the moment the credit reaches the target; the recovery minutes are rounded up; today counts as a remaining day until its nominal end; the 30m and 50m limits belong to the lower band.
+
+*Departs from the prompt as first written:* =projected_end= is not the plain sum of nominal end, withheld time and shortfall. That sum fails in two places: once the nominal end has passed, a shortfall shrinks while the user makes up for it, so the end moves back to before the present moment; and downtime after the target was reached would move an end already reached. The figure is the same in the ordinary cases, and an answer other than =work= still leaves it where it was. Roadmap section 9 has the rule.
+
+*Filled in where the prompt was silent:*
+1. A partial leave day counts as a whole remaining day.
+2. The lunch line appears once the lunch is over, with wording of its own when it was shorter than 30m or exactly 30m.
+3. The shortfall is rounded up to the minute, so a day 45s short shows 0h01m. It includes withheld time still unanswered, like the deficit on the day's line.
+4. The note about =credit.latest= is there only while the projected end is still ahead.
+
+*Observed:*
+- During the day the drift and the recovery estimate count the same minutes: on Tuesday at 15:00 the 29m of downtime are in both, and staying until 16:53 clears them from the week.
+- A day without a start has no nominal end, so it counts as a remaining day until midnight. With the Friday suppression gone, a Friday without any presence shows the estimate all evening.
+
+*Carried over:*
+- Step 7: =projected_end= takes the answers, but =outlook= does not pass any yet, like the balances.
+- Step 9: the dashboard shows the two ends in the drift colour, the recovery estimate and the lunch; =outlook= and =recovery= supply them.
+- Release: the README line for =te balance= should mention the projected end and the recovery estimate. An older release refuses =lunch.observed_start= and =lunch.observed_end= as unknown keys, so they go into a user's =config.toml= only with the upgrade.
 
 ** 2026-12-23, phase 4 step 5: balances
 

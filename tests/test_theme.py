@@ -1,4 +1,22 @@
+from datetime import timedelta
+
+import pytest
+from rich.style import Style
+
 from timeexisting.ui.theme import load_theme
+
+
+@pytest.mark.parametrize("palette", ["grimdark", "hygge"])
+def test_drift_color_bands_include_their_upper_bound(cfg, palette):
+    theme = load_theme(palette)
+    green, amber, crimson = theme.drift_green, theme.drift_amber, theme.drift_crimson
+    second = timedelta(seconds=1)
+    limits = cfg.drift.green_max, cfg.drift.amber_max
+    moments = (timedelta(0), limits[0], limits[0] + second, limits[1], limits[1] + second)
+    assert [theme.drift_color(drift, cfg.drift) for drift in moments] == [green, green, amber, amber, crimson]
+    assert len({green, amber, crimson}) == 3
+    for style in (green, amber, crimson):
+        Style.parse(style)
 
 
 def test_grimdark_palette_loads_every_role():

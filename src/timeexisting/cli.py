@@ -762,6 +762,48 @@ def _day_text(entry: balance.DayBalance, today: date) -> str:
     )
 
 
+def _end_text(outlook: balance.Outlook, latest: time) -> str:
+    """Today's nominal end and the drift, with the projected end between them, or what the day is short once that end has passed. The shortfall is rounded up to the minute, so it is never shown as nothing."""
+    nominal_end, drift = f"{outlook.nominal_end:%H:%M}", _clock_text(outlook.drift)
+    if outlook.short is not None:
+        hours, minutes = divmod(-(-outlook.short // timedelta(minutes=1)), 60)
+        return pick("balance.end_short").format(
+            nominal_end=nominal_end, hours=hours, minutes=minutes, drift=drift
+        )
+    tail = pick("balance.past_latest").format(latest=f"{latest:%H:%M}") if outlook.past_latest else ""
+    return pick("balance.end").format(
+        nominal_end=nominal_end, projected_end=f"{outlook.projected_end:%H:%M}", drift=drift, tail=tail
+    )
+
+
+def _outlook_lines(outlook: balance.Outlook, cfg: Config) -> list[str]:
+    """Today's end, and the lunch once it is over. None of these figures belongs to a balance, so none has a sign."""
+    zone = ZoneInfo(cfg.display.timezone)
+    lines = [_end_text(outlook, cfg.credit.latest)]
+    if outlook.lunch is not None:
+        minute = timedelta(minutes=1)
+        actual = outlook.lunch.duration // minute * minute
+        over = actual - outlook.deduction
+        kind = "exact" if not over else "longer" if over > timedelta(0) else "shorter"
+        tail = pick(f"balance.lunch_{kind}").format(
+            actual=_duration_text(actual), difference=_duration_text(abs(over))
+        )
+        lines.append(
+            pick("balance.lunch").format(
+                start=f"{outlook.lunch.start.astimezone(zone):%H:%M}",
+                end=f"{outlook.lunch.end.astimezone(zone):%H:%M}",
+                deducted=_duration_text(outlook.deduction),
+                tail=tail,
+            )
+        )
+    return lines
+
+
+def _recovery_text(estimate: balance.Recovery) -> str:
+    key = "balance.recovery_one" if estimate.days == 1 else "balance.recovery"
+    return pick(key).format(minutes=estimate.minutes, days=estimate.days)
+
+
 def _balance(
     cfg: Config,
     calendar: Calendar,
@@ -771,7 +813,7 @@ def _balance(
     write: Callable[[str], object] = print,
     error: Callable[[str], object] = lambda text: print(text, file=sys.stderr),
 ) -> None:
-    """`te balance` (roadmap sections 3 and 9): the week balance, the lifetime balance and one line per day of the current week, from this host's shard. `boot` is the sanity clamp of today's start. A ledger that cannot be read is an error, never a deficit. Reads only; writes nothing."""
+    """`te balance` (roadmap sections 3 and 9): the week balance, the lifetime balance, one line per day of the current week, today's projected end and lunch, and the recovery estimate, from this host's shard. `boot` is the sanity clamp of today's start. A ledger that cannot be read is an error, never a deficit. Reads only; writes nothing."""
     host = paths.current_host()
     try:
         result = store.read_shard(store.shard_path(host))
@@ -809,6 +851,13 @@ def _balance(
     )
     for entry in this_week:
         write(_day_text(entry, today))
+    outlook = balance.outlook(books, cfg)
+    if outlook is not None:
+        for line in _outlook_lines(outlook, cfg):
+            write(line)
+    estimate = balance.recovery(books, balance.week_balance(this_week), cfg)
+    if estimate is not None:
+        write(_recovery_text(estimate))
     if result.malformed:
         error(pick("collect.timeline.malformed").format(count=result.malformed))
 

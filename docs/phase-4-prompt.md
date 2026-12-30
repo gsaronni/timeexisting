@@ -86,13 +86,15 @@ Tests, each a named case: the plain working day from phase 3 step 3; a day with 
 
 ## Step 6: projected end, drift, recovery estimate, lunch commentary
 
-- `projected_end` = `nominal_end` plus withheld time plus any shortfall; `nominal_end` never moves. Drift colours from `[drift]` in `theme.py`.
-- Recovery estimate when the week balance is negative: deficit divided by remaining working days (calendar aware), minutes per day, suppressed on Friday afternoon.
-- Lunch: observed start, end and length shown as commentary; the deduction stays 30m.
+- `projected_end` is the moment the day's credit reaches its target if the user stays; `nominal_end` never moves. In the ordinary cases that is `nominal_end` plus withheld time plus any shortfall. Once it has passed with the target not reached, show how much the day is short instead of a time. When it lies after `credit.latest`, say that the time after it only counts once answered as work. Drift colours from `[drift]` in `theme.py`.
+- Recovery estimate when the week balance is negative: deficit divided by remaining working days (calendar aware), minutes per day, rounded up. Today is a remaining day until its nominal end, Friday included.
+- Lunch: observed start, end and length shown as commentary; the deduction stays 30m. The lunch is the absence of at least `lunch.min_minutes` that overlaps `lunch.observed_start` to `lunch.observed_end` (10:50 to 11:40) the most, the earlier one on a tie.
+
+Amended on 30 December 2026 after review; the details are in roadmap sections 7 and 9.
 
 ## Step 7: classification rules (pure)
 
-`domain/classify.py` builds the merged absences of decision 4 and maps each, and every `downtime` interval inside the credit window, to section 7's classes, with lunch taking the first absence of at least `lunch.min_minutes` that overlaps the lunch window. Each band includes its lower bound; exactly 65 minutes is still `meeting`, and only over 65 is `unknown`. A `classify` event, referencing the absence by the event id of its first interval's start boundary, overrides the rule. Classification never changes credit except for `downtime` and presence outside the credit window (step 4). An `unevidenced` stretch inside a merged absence is paid like the rest of it. Tests: one per row of the section 7 table, plus the boundaries at exactly 10, 25, 35, 55 and 65 minutes, plus a lock followed by sleep within 31 seconds and a wake 15 minutes later, which is one `break`, not a `micro` and an unclassified sleep.
+`domain/classify.py` builds the merged absences of decision 4 and maps each, and every `downtime` interval inside the credit window, to section 7's classes, with lunch taken first, by the rule built in step 6 (`observed_lunch`). Each band includes its lower bound; exactly 65 minutes is still `meeting`, and only over 65 is `unknown`. A `classify` event, referencing the absence by the event id of its first interval's start boundary, overrides the rule. Classification never changes credit except for `downtime` and presence outside the credit window (step 4). An `unevidenced` stretch inside a merged absence is paid like the rest of it. Tests: one per row of the section 7 table, plus the boundaries at exactly 10, 25, 35, 55 and 65 minutes, plus a lock followed by sleep within 31 seconds and a wake 15 minutes later, which is one `break`, not a `micro` and an unclassified sleep.
 
 ## Step 8: the queue
 
@@ -116,7 +118,7 @@ Give me the checklist as one block, then wait while I run it over a working week
 3. Kill the collector in Task Manager while locked, wait 20 minutes, unlock and start `te`: reconstructed, nothing queued. Repeat with the System log made unreadable is not possible unelevated, so a WTS-only run is checked through the tests only.
 4. A real holiday or leave day in `calendar.toml`: credited 7h24m, no target, no presence expected.
 5. `f` then `half-day`: target 3h42m, `nominal_end` moves, the flag survives a viewer relaunch.
-6. Friday afternoon: recovery estimate suppressed.
+6. Friday, in a week with a deficit: the recovery estimate is there until the nominal end and gone after it.
 7. An evening on the laptop after 19:00: one queue entry for the day; answered `work`, the day's credit grows by that presence.
 8. The lifetime balance after the week equals the opening plus the sum of `te balance`'s daily lines.
 

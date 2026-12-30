@@ -20,6 +20,7 @@ def test_defaults_load():
     assert config.contract.flex_end == time(9, 0)
     assert config.lunch.window_start == time(11, 0)
     assert config.lunch.deduction == timedelta(minutes=30)
+    assert (config.lunch.observed_start, config.lunch.observed_end) == (time(10, 50), time(11, 40))
     assert config.credit.default_start == time(9, 0)
     assert config.absence.meeting_slots == (timedelta(minutes=30), timedelta(hours=1))
     assert config.display.voice == "grimdark"

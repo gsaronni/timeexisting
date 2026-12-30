@@ -100,9 +100,15 @@ def _unlocked_at(timeline: Timeline, host: str, moment: datetime) -> bool:
 
 
 def day_timeline(
-    timeline: Timeline, host: str, day: date, zone: tzinfo, now: datetime
+    timeline: Timeline,
+    host: str,
+    day: date,
+    zone: tzinfo,
+    now: datetime,
+    *,
+    observed_until: datetime | None = None,
 ) -> tuple[Stretch, ...]:
-    """`host`'s intervals clipped to `day` in `zone`, in start order, as seen at `now`: an open interval ends there, and nothing after it counts."""
+    """`host`'s intervals clipped to `day` in `zone`, in start order, as seen at `now`: an open interval ends there, and nothing after it counts. `observed_until` is the last moment a collector is known to have watched, when none does now: an open interval ends there instead, because its state after that is a guess. Open `downtime` still runs to `now`, since it states that nobody watched."""
     day_start, day_end = day_bounds(day, zone)
     day_end = min(day_end, now.astimezone(UTC))
     stretches: list[Stretch] = []
@@ -110,7 +116,10 @@ def day_timeline(
         if interval.host != host:
             continue
         start = max(interval.start, day_start)
-        end = day_end if interval.end is None else min(interval.end, day_end)
+        closes = interval.end
+        if closes is None and interval.kind is not IntervalType.DOWNTIME:
+            closes = observed_until
+        end = day_end if closes is None else min(closes, day_end)
         if start >= end:
             continue
         stretches.append(
@@ -131,11 +140,18 @@ def _present(stretches: tuple[Stretch, ...]) -> tuple[Stretch, ...]:
     return tuple(stretch for stretch in stretches if stretch.kind is IntervalType.PRESENT)
 
 
-def _credit_day_off(stretches: tuple[Stretch, ...], day: date, label: str, cfg: Config) -> DayCredit:
-    """A day off credits by its label, whatever the ledger shows; its presence is reported and never added. A weekend credits nothing under a flag either: it has no contractual hours, so any credit there would be an invented surplus."""
-    seen = sum((stretch.end - stretch.start for stretch in _present(stretches)), _ZERO)
-    credited = cfg.contract.daily_target if _PAID_OFF[label] and day.weekday() < 5 else _ZERO
-    return DayCredit(credited=credited, withheld=_ZERO, off_hours=seen, inferred=_ZERO)
+def leave_credit(plan: DayPlan, cfg: Config) -> timedelta:
+    """What `plan`'s day credits without any work: the daily target on a paid day off, the hours of a paid partial leave, else nothing. A weekend credits nothing under a flag either: it has no contractual hours, so any credit there would be an invented surplus."""
+    if plan.off is None or not _PAID_OFF[plan.off.label]:
+        return _ZERO
+    if plan.off.hours is not None:
+        return plan.off.hours
+    return cfg.contract.daily_target if plan.day.weekday() < 5 else _ZERO
+
+
+def _after(start: datetime, end: datetime, moment: datetime) -> timedelta:
+    """How much of `start` to `end` lies after `moment`."""
+    return max(_ZERO, end - max(start, moment))
 
 
 def credit_day(
@@ -143,9 +159,13 @@ def credit_day(
 ) -> DayCredit:
     """The credit of `plan.day` from its `stretches` (`day_timeline`).
 
-    Presence is clipped to the credit window first, and an absence is what lies between the first and the last of what remains; it is paid. Presence wholly outside the window bounds nothing, so an evening at the laptop does not pay the hours before it, whatever its answer. `downtime` that began while locked belongs to the absence around it; while unlocked it stands on its own, withheld until answered. The lunch deduction is taken once, in full, as soon as some credited time lies after the lunch window's opening, and never takes the day below zero."""
+    Presence is clipped to the credit window first, and an absence is what lies between the first and the last of what remains; it is paid. Presence wholly outside the window bounds nothing, so an evening at the laptop does not pay the hours before it, whatever its answer. `downtime` that began while locked belongs to the absence around it; while unlocked it stands on its own, withheld until answered. The lunch deduction is the credited time after the lunch window's opening, up to the plan's full deduction: the credit stands still while the lunch is taken off it and never drops, and never falls below zero.
+
+    A day off credits by its label, whatever the ledger shows; its presence is reported and never added."""
+    leave = leave_credit(plan, cfg)
     if plan.off is not None and plan.off.hours is None:
-        return _credit_day_off(stretches, plan.day, plan.off.label, cfg)
+        seen = sum((stretch.end - stretch.start for stretch in _present(stretches)), _ZERO)
+        return DayCredit(credited=leave, withheld=_ZERO, off_hours=seen, inferred=_ZERO)
 
     zone = ZoneInfo(cfg.display.timezone)
 
@@ -156,8 +176,7 @@ def credit_day(
     bounds = tuple(
         stretch for stretch in _present(stretches) if stretch.start < closes and stretch.end > opens
     )
-    worked = withheld = off_hours = inferred = _ZERO
-    reached_lunch = False
+    worked = after_lunch_opens = withheld = off_hours = inferred = _ZERO
 
     for stretch in stretches:
         start, end = max(stretch.start, opens), min(stretch.end, closes)
@@ -165,12 +184,12 @@ def credit_day(
         credit = _ZERO
         from_answer = False
         if stretch.kind is IntervalType.PRESENT:
-            credit = inside
-            outside = stretch.end - stretch.start - inside
             if answers.off_hours is Answer.WORK:
-                credit += outside
+                start, end = stretch.start, stretch.end
+                credit = end - start
             else:
-                off_hours += outside
+                credit = inside
+                off_hours += stretch.end - stretch.start - inside
         elif stretch.unlocked:
             answer = answers.downtime.get(stretch.opened)
             if answer is None:
@@ -182,15 +201,11 @@ def credit_day(
             credit = inside
         if credit > _ZERO:
             worked += credit
-            reached_lunch = reached_lunch or end > lunch_opens
+            after_lunch_opens += _after(start, end, lunch_opens)
             if stretch.inferred and not from_answer:
                 inferred += credit
 
-    if reached_lunch:
-        worked = max(_ZERO, worked - plan.deduction)
-    leave = _ZERO
-    if plan.off is not None and plan.off.hours is not None and _PAID_OFF[plan.off.label]:
-        leave = plan.off.hours
+    worked -= min(plan.deduction, after_lunch_opens)
     return DayCredit(
         credited=worked + leave, withheld=withheld, off_hours=off_hours, inferred=min(inferred, worked)
     )

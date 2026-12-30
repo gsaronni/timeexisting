@@ -9,9 +9,10 @@ is the one helper that validates a loaded value actually is one.
 
 import re
 from dataclasses import dataclass
-from datetime import time, timedelta
+from datetime import date, datetime, time, timedelta
 
 _DURATION_PATTERN = re.compile(r"^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$")
+_SIGNS = {"+": 1, "-": -1}
 
 
 class ConfigError(Exception):
@@ -30,9 +31,23 @@ def parse_duration(value: object) -> timedelta:
     return timedelta(hours=hours, minutes=minutes, seconds=seconds)
 
 
+def parse_signed_duration(value: object) -> timedelta:
+    """A duration with its sign in front, such as `"+1h30m"` or `"-0h45m"`. The sign is required: a balance written without one does not say which way it goes."""
+    if not isinstance(value, str) or value[:1] not in _SIGNS:
+        raise ConfigError(f"signed duration must be a string like '+1h30m' or '-0h45m': {value!r}")
+    return _SIGNS[value[0]] * parse_duration(value[1:])
+
+
 def parse_clock_time(value: object) -> time:
     if not isinstance(value, time):
         raise ConfigError(f"not a valid clock time: {value!r}")
+    return value
+
+
+def parse_date(value: object) -> date:
+    """A TOML date, unquoted. A date with a time is refused, although `datetime` is a `date` to Python."""
+    if not isinstance(value, date) or isinstance(value, datetime):
+        raise ConfigError(f"not a date like 2026-09-01, without quotes: {value!r}")
     return value
 
 
@@ -74,6 +89,14 @@ class AbsenceConfig:
 class DriftConfig:
     green_max: timedelta
     amber_max: timedelta
+
+
+@dataclass(frozen=True, slots=True)
+class BalanceConfig:
+    """`opening` is the lifetime balance at the start of `opening_date`, the first day the ledger is trusted."""
+
+    opening_date: date
+    opening: timedelta
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +147,7 @@ class Config:
     credit: CreditConfig
     absence: AbsenceConfig
     drift: DriftConfig
+    balance: BalanceConfig
     collector: CollectorConfig
     notify: NotifyConfig
     display: DisplayConfig

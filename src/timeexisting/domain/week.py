@@ -1,9 +1,8 @@
-"""What remains of the working week, planned from the schedule.
+"""The working week's arithmetic (roadmap section 9): which days it has, and what is left of it.
 
-Pure: `(resolved, cfg, excluded) -> timedelta`. No clock, no I/O, no rich. The figure is planned, not credited: today's remaining scheduled working time plus the daily target for each working day left in the ISO week. Phase 4 replaces it with the weekly target minus credited time.
+Pure: no clock, no I/O, no rich, and no ledger. `domain/balance.py` derives the credit from the ledger; `scheduled_credit` stands in for it where there is none, as in the demo.
 """
 
-from collections.abc import Callable
 from datetime import date, timedelta
 
 from timeexisting.config.models import Config
@@ -17,20 +16,17 @@ def working_weekdays(cfg: Config) -> frozenset[int]:
     return frozenset(WEEKDAY_ABBREVIATIONS.index(day) for day in cfg.contract.working_days)
 
 
-def never_excluded(_day: date) -> bool:
-    return False
+def week_start(day: date) -> date:
+    """The Monday of `day`'s ISO week."""
+    return day - timedelta(days=day.weekday())
 
 
-def remaining_week(
-    resolved: Resolved, cfg: Config, *, excluded: Callable[[date], bool] = never_excluded
-) -> timedelta:
-    """Today's remaining window plus `daily_target` times the working days after today in the ISO week.
+def scheduled_credit(resolved: Resolved, cfg: Config) -> timedelta:
+    """The week's credit had the schedule been followed to the letter: the daily target for each working day before today, plus today's scheduled paid time so far."""
+    completed = sum(1 for index in working_weekdays(cfg) if index < resolved.plan.day.weekday())
+    return completed * cfg.contract.daily_target + resolved.expected_credit
 
-    Today comes from its built plan, so today's flags already apply: a sick day contributes nothing, a half day half. A later day counts when it is one of `contract.working_days` and `excluded` does not reject it; `excluded` is where the calendar rules out holidays and full days of leave (`Calendar.excluded`). A later partial day of leave still counts in full, and flagged later days are not ruled out yet.
-    """
-    today = resolved.plan.day
-    today_left = max(timedelta(0), resolved.plan.target - resolved.expected_credit)
-    working = working_weekdays(cfg)
-    later_days = (today + timedelta(days=offset) for offset in range(1, 7 - today.weekday()))
-    counted = sum(1 for day in later_days if day.weekday() in working and not excluded(day))
-    return today_left + counted * cfg.contract.daily_target
+
+def remaining_week(credited: timedelta, cfg: Config, *, lowered: timedelta = timedelta(0)) -> timedelta:
+    """The weekly target minus what is credited, never below zero. `lowered` is what unpaid leave and half days take off the target."""
+    return max(timedelta(0), cfg.contract.weekly_target - lowered - credited)

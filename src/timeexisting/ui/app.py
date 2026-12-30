@@ -31,7 +31,7 @@ log lag, since it reads the ledger, never the session itself.
 
 import time
 from collections.abc import Callable, Mapping, Sequence
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from datetime import time as day_time
 from functools import cache
 from zoneinfo import ZoneInfo
@@ -47,7 +47,6 @@ from timeexisting.domain.clock import Clock
 from timeexisting.domain.resolver import Resolved, resolve
 from timeexisting.domain.schedule import DayFlag, DayOff, build_day
 from timeexisting.domain.timeline_view import CollectorState
-from timeexisting.domain.week import never_excluded
 from timeexisting.ledger.replay import IntervalType
 from timeexisting.ui.layout import build_layout
 from timeexisting.ui.panels import day, week, year
@@ -80,10 +79,10 @@ def _update(
     theme: Theme,
     *,
     start_inferred: bool = False,
-    excluded: Callable[[date], bool] = never_excluded,
+    remaining: timedelta | None = None,
 ) -> None:
     layout["main"]["left"]["year"].update(year.render(resolved.now, theme))
-    layout["main"]["left"]["week"].update(week.render(resolved, cfg, theme, excluded=excluded))
+    layout["main"]["left"]["week"].update(week.render(resolved, cfg, theme, remaining=remaining))
     layout["main"]["right"].update(day.render(resolved, theme, start_inferred=start_inferred))
 
 
@@ -146,6 +145,10 @@ def _nothing_off(_day: date) -> None:
     return None
 
 
+def _no_ledger(_now: datetime) -> None:
+    return None
+
+
 def run(
     clock: Clock,
     cfg: Config,
@@ -158,11 +161,11 @@ def run(
     collector_state: Callable[[], CollectorState] | None = None,
     spawn_failed: bool = False,
     start_inferred: bool = False,
-    excluded: Callable[[date], bool] = never_excluded,
+    remaining_week: Callable[[datetime], timedelta | None] = _no_ledger,
     day_off: Callable[[date], DayOff | None] = _nothing_off,
     keys: Poll | None = None,
 ) -> None:
-    """`flags` holds the day flags by local date; a day without an entry has none. `day_off` says what the calendar takes off a day (`Calendar.day_off`). `collector_state` returns whether a collector runs and the derived state of this host's ledger; when it is itself `None` the footer carries no collector line. `spawn_failed` marks a collector the viewer tried to start that never took its lock. `start_inferred` says `start` was inferred (roadmap section 4), which the day panel shows. `excluded` rejects the days the calendar rules out of the remaining week. `keys` is the non-blocking key poll drained after every tick; `None` means the loop ends only on Ctrl+C."""
+    """`flags` holds the day flags by local date; a day without an entry has none. `day_off` says what the calendar takes off a day (`Calendar.day_off`). `collector_state` returns whether a collector runs and the derived state of this host's ledger; when it is itself `None` the footer carries no collector line. `spawn_failed` marks a collector the viewer tried to start that never took its lock. `start_inferred` says `start` was inferred (roadmap section 4), which the day panel shows. `remaining_week` gives what is left of the week at a moment, from the ledger; `None` from it leaves the week panel to the schedule. `keys` is the non-blocking key poll drained after every tick; `None` means the loop ends only on Ctrl+C."""
     theme = load_theme()
     layout = build_layout(theme)
     console = console or Console()
@@ -188,7 +191,14 @@ def run(
                 today = now_local.date()
                 plan = build_day(today, start, flags.get(today, frozenset()), cfg, day_off(today))
                 resolved = resolve(now_local, plan)
-                _update(layout, resolved, cfg, theme, start_inferred=start_inferred, excluded=excluded)
+                _update(
+                    layout,
+                    resolved,
+                    cfg,
+                    theme,
+                    start_inferred=start_inferred,
+                    remaining=remaining_week(now_local),
+                )
                 time.sleep(interval)
                 if _quit_pressed(keys):
                     raise _Quit

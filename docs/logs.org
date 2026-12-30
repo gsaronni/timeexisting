@@ -19,7 +19,7 @@ Phase boundaries are git tags: =phase-0=, =phase-1=, and so on. =git log --oneli
 | 1 | complete | =phase-1= | prompt at =docs/phase-1-prompt.md= |
 | 2 | complete | =phase-2= | prompt at =docs/phase-2-prompt.md= |
 | 3 | complete | =phase-3= | prompt at =docs/phase-3-prompt.md=; tagged at v0.3.0, post-tag releases v0.3.1 to v0.3.3; closed 9 November 2026 |
-| 4 | in progress | | prompt at =docs/phase-4-prompt.md=; steps 0 and 1 done 17 December 2026, steps 2 and 3 on 22 December 2026, step 4 on 23 December 2026 |
+| 4 | in progress | | prompt at =docs/phase-4-prompt.md=; steps 0 and 1 done 17 December 2026, steps 2 and 3 on 22 December 2026, steps 4 and 5 on 23 December 2026 |
 | 5 | | | |
 | 6 | | | |
 | 7 | | | |
@@ -27,6 +27,50 @@ Phase boundaries are git tags: =phase-0=, =phase-1=, and so on. =git log --oneli
 | 9 | | | |
 
 * Entries
+
+** 2026-12-23, phase 4 step 5: balances
+
+*Asked:* step 5 of =docs/phase-4-prompt.md=, on =feat/phase-4-step-5=, with the items carried over to it and two decisions: the lunch deduction grows with the credited time after =lunch.window_start=, up to the full 30m, so the credit never drops at 11:00; and today's credit may stand still while the user is away and catch up at the unlock, so an open absence is not credited. The daily line shows the =afspadsering= debit. The prod ledger and config are neither read nor written. Then stop for review.
+
+*Done:*
+- =domain/balance.py=, pure: one =DayBalance= per day from the ledger, the week and lifetime balances summed from them, and the remaining week.
+- =te balance=: both figures and one line per day of the week. =te --at "2026-12-18 17:00" balance= shows an earlier week.
+- =domain/credit.py=: the lunch deduction is the credited time after 11:00, up to 30m.
+- =[balance]= in the config, =opening_date= and a signed =opening=. The sign is required, and the date is a TOML date without quotes. =examples/config.toml= shows it commented out.
+- ={remaining_week}= on the dashboard is the weekly target minus credited time, from the ledger. =Calendar.excluded= had no other use and is gone.
+- Pack lines for =deficit=, =surplus=, =level= and the rest of the output. Roadmap sections 3 and 9.
+- The items carried over:
+  - Lunch and open absence: by the two decisions. On a day that follows the schedule the balance is level at every minute checked, 11:00 to 11:30 included.
+  - A collector stopped while unlocked: the days it spans stay a deficit, and each line shows its withheld time. Stopped on Thursday at 15:00 and still down on Monday at 09:00 it withholds 4h, 12h and 2h, and nothing at the weekend.
+  - A later partial day in ={remaining_week}= counts by its hours (carried over from step 2).
+- A synthetic week, =opening= at -1h30m, seen on Friday at 10:00: week =surplus 00:16:00=, lifetime =deficit 08:38:00=.
+
+| Day | Credited | Target | Balance | Also on the line |
+|---|---|---|---|---|
+| Mon, 08:30 to 17:09 | 8:09 | 7:24 | +0:45 | |
+| Tue, 08:30 to 16:24, 29m downtime while unlocked | 6:55 | 7:24 | -0:29 | withheld 0:29 |
+| Wed, =afspadsering= | 7:24 | 7:24 | 0:00 | debit -7:24 |
+| Thu, 08:30 to 16:24 and 19:00 to 21:00 | 7:24 | 7:24 | 0:00 | off hours 2:00 |
+| Fri, from 08:30 | 1:30 | 1:30 | 0:00 | so far |
+
+- 1687 tests collected (1591 before), 1685 passed and the 2 POSIX cases skipped on Windows; =ruff format --check .= and =ruff check .= clean. Thirty-three faults put into a copy of the package, one at a time, were each caught. On a synthetic year of 7831 events =te balance= takes 1.2 s and the remaining week adds 10 ms to a dashboard tick.
+
+*Filled in where the prompt was silent:*
+1. Today owes nothing until it has a start. A working day without any presence stays level until midnight and then shows the whole -7h24m.
+2. While no collector runs, an open interval counts only up to the last checkpoint. Otherwise a collector killed on Friday at 14:00 would have credited Friday up to 19:00 until the next start repaired it.
+3. Each day is cut to whole seconds before it is added, so live check 8 holds to the second.
+4. Withheld time and off-hours are printed on their day's line, and are in no balance.
+5. =te balance= reads this host's shard only, like the viewer.
+6. A weekday outside =contract.working_days= counts as a weekend in the balances. The schedule still plans it as a working day.
+
+*Observed:* with the growing deduction, a day that ends between 11:00 and 11:30 keeps part of the lunch. A half day from 07:00 has its nominal end at 11:12 and credits 4h00m against 3h42m, a surplus of 18m; under the step 4 rule it was level. From a start of 07:18 on, a half day is level again.
+
+*Carried over:*
+- Before the lifetime figure means anything in prod, the user's own =config.toml= needs =[balance]= with =opening_date = 2026-10-29=. The packaged default of 1 September would count the phase 2 weeks as a deficit. An older release refuses the table as an unknown key, so it goes in with the upgrade to v0.4.0.
+- Step 7: =credit_day= takes the answers, but =domain/balance.py= does not pass any yet.
+- Step 8: a collector stopped over several days withholds 12h for each full working day, and =work= would credit all of it. The queue should ask about such a stretch day by day or bound the answer.
+- Step 9: the week panel's percentage still follows the schedule, while its remark now follows the ledger.
+- Release: the README needs =te balance= and =[balance]=, with what step 3 carried over for it.
 
 ** 2026-12-23, phase 4 step 4: credited time
 

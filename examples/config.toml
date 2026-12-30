@@ -18,6 +18,12 @@ hosts = { "EXAMPLE-HOST" = "work" }
 # [credit]
 # default_start = 08:30:00
 
+# Uncomment to open the lifetime balance: the first day the ledger is to be
+# trusted, and what you were above (+) or below (-) your hours before it:
+# [balance]
+# opening_date = 2026-10-05
+# opening      = "-1h15m"
+
 # Uncomment for a four-day week:
 # [contract]
 # weekly_target = "29h36m"

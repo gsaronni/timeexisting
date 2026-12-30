@@ -34,6 +34,10 @@ ask_above         = "65m"
 green_max = "30m"
 amber_max = "50m"
 
+[balance]
+opening_date = 2026-09-01 # the first day the ledger is trusted; no day before it is counted
+opening      = "+0h00m"   # the lifetime balance that day starts from; the sign is required
+
 [collector]
 tick = "30s"
 poll = "30s"

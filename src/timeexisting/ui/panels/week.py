@@ -4,13 +4,12 @@ Computed from the schedule, not the calendar: completed working days times
 the daily target, plus today's scheduled elapsed working time (already
 resolved), over the weekly target. Monday at 10:00 is no longer 0.0%.
 
-Weekday comments may carry `{remaining_week}`, the planned working time left
-in the ISO week from `domain/week.py`, formatted here as `33h18m`. Later
-days that `excluded` rejects, the calendar's holidays and leave, are not in it.
+Weekday comments may carry `{remaining_week}`, the weekly target minus
+credited time, formatted here as `33h18m`. The caller derives it from the
+ledger (`domain/balance.py`); without one it is what the schedule leaves.
 """
 
-from collections.abc import Callable
-from datetime import date, timedelta
+from datetime import timedelta
 
 from rich import box
 from rich.panel import Panel
@@ -21,7 +20,7 @@ from timeexisting.config.models import Config
 from timeexisting.content.phrases import pick
 from timeexisting.domain.resolver import Resolved
 from timeexisting.domain.segments import Phase
-from timeexisting.domain.week import never_excluded, remaining_week, working_weekdays
+from timeexisting.domain.week import remaining_week, scheduled_credit
 from timeexisting.ui.bar import Beside, progress_bar
 from timeexisting.ui.theme import Theme
 
@@ -37,24 +36,18 @@ def _hours_minutes(span: timedelta) -> str:
 
 
 def _week_progress(resolved: Resolved, cfg: Config) -> float:
-    working_indices = working_weekdays(cfg)
-    today_index = resolved.plan.day.weekday()
-    completed_days = sum(1 for index in working_indices if index < today_index)
-
-    accrued = completed_days * cfg.contract.daily_target + resolved.expected_credit
     if cfg.contract.weekly_target.total_seconds() <= 0:
         return 0.0
-    return max(0.0, min(1.0, accrued / cfg.contract.weekly_target))
+    return max(0.0, min(1.0, scheduled_credit(resolved, cfg) / cfg.contract.weekly_target))
 
 
-def render(
-    resolved: Resolved, cfg: Config, theme: Theme, *, excluded: Callable[[date], bool] = never_excluded
-) -> Panel:
+def render(resolved: Resolved, cfg: Config, theme: Theme, *, remaining: timedelta | None = None) -> Panel:
     day = resolved.plan.day
     weekday = day.weekday()
     weekday_name = day.strftime("%A")
     color = theme.weekday.get(weekday, theme.muted)
-    remaining = remaining_week(resolved, cfg, excluded=excluded)
+    if remaining is None:
+        remaining = remaining_week(scheduled_credit(resolved, cfg), cfg)
     comment = pick(f"weekday.{weekday}").format(remaining_week=_hours_minutes(remaining))
 
     table = Table(box=box.ROUNDED, show_header=False, expand=True)

@@ -39,11 +39,12 @@ def credit(cfg):
         flags: frozenset[DayFlag] = _NONE,
         off: DayOff | None = None,
         now: datetime | None = None,
+        observed_until: datetime | None = None,
         **answers,
     ) -> DayCredit:
         timeline = replay(events, micro_max=cfg.absence.micro_max, tick=cfg.collector.tick)
         seen_at = now or datetime.combine(day + timedelta(days=1), time(), tzinfo=_CPH).astimezone(UTC)
-        stretches = day_timeline(timeline, _HOST, day, _CPH, seen_at)
+        stretches = day_timeline(timeline, _HOST, day, _CPH, seen_at, observed_until=observed_until)
         plan = build_day(day, cfg.credit.default_start, flags, cfg, off)
         return credit_day(stretches, plan, cfg, Answers(**answers))
 
@@ -316,14 +317,51 @@ def test_presence_before_7_and_in_the_night_follows_the_same_rule(credit):
     ("begin", "end", "expected"),
     [
         ((8, 30), (11, 0), "2:30:00"),  # Never past the window's opening: no deduction.
+        ((8, 30), (11, 10), "2:30:00"),  # The deduction has grown to 10m, what lies after 11:00.
+        ((8, 30), (11, 30), "2:30:00"),  # All 30m of it.
         ((8, 30), (11, 45), "2:45:00"),
         ((15, 21), (18, 21), "2:30:00"),  # A start after the window keeps the deduction.
         ((11, 0), (11, 20), "0:00:00"),  # And it never takes the day below zero.
     ],
 )
-def test_the_lunch_is_deducted_once_the_day_reaches_its_window(credit, begin, end, expected):
+def test_the_lunch_is_deducted_from_what_lies_after_its_window_opens(credit, begin, end, expected):
     day = _worked(_t(13, *begin), _t(13, *end))
     assert credit(*day).credited == _duration(expected)
+
+
+def test_the_credit_stands_still_through_the_lunch_and_never_drops(credit):
+    day = _worked(_t(13, 8, 30), _t(13, 16, 24))[:2]
+    seen = [credit(*day, now=_t(13, 10, 50) + timedelta(minutes=step)).credited for step in range(60)]
+    assert seen == sorted(seen)
+    assert seen[10] == seen[40] == _duration("2:30:00")  # 11:00 and 11:30
+    assert seen[41] == _duration("2:31:00")
+
+
+def test_an_absence_across_the_lunch_catches_up_without_a_drop(credit):
+    # Locked from 10:50 to 11:40: 50m paid at the unlock, less the 30m.
+    day = [*_worked(_t(13, 8, 30), _t(13, 10, 50)), unlock(_t(13, 11, 40))]
+    assert credit(*day[:3], now=_t(13, 11, 39)).credited == _duration("2:20:00")
+    assert credit(*day, now=_t(13, 11, 41)).credited == _duration("2:41:00")
+
+
+def test_a_day_that_ends_just_after_11_loses_only_what_lies_after_it(credit):
+    # A half day from 07:00 to 11:12: 12m after 11:00, so 4:00 credit and not 3:42.
+    day = _worked(_t(13, 7, 0), _t(13, 11, 12))
+    assert credit(*day, flags=frozenset({DayFlag.HALF_DAY})).credited == _duration("4:00:00")
+
+
+def test_an_open_interval_counts_only_as_far_as_it_was_observed(credit):
+    # No collector since 10:00, and nothing on record says so: the presence is not carried on to 15:00.
+    day = _worked(_t(13, 8, 30), _t(13, 16, 24))[:2]
+    seen = credit(*day, now=_t(13, 15, 0), observed_until=_t(13, 10, 0))
+    assert _figures(seen) == ("1:30:00", "0:00:00", "0:00:00", "0:00:00")
+
+
+def test_downtime_runs_on_past_the_last_observation(credit):
+    # A stop on record is itself the fact that nobody watched since.
+    day = [*_worked(_t(13, 8, 30), _t(13, 16, 24))[:2], stop(_t(13, 10, 0), "stop_file")]
+    seen = credit(*day, now=_t(13, 15, 0), observed_until=_t(13, 10, 0))
+    assert _figures(seen)[:2] == ("1:30:00", "5:00:00")
 
 
 def test_a_day_of_evening_work_only_keeps_the_deduction(credit):

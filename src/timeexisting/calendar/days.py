@@ -99,7 +99,3 @@ class Calendar:
             return DayOff(day_class.value)
         partial = self.partial_day(day)
         return None if partial is None else DayOff(partial.day_class.value, partial.hours)
-
-    def excluded(self, day: date) -> bool:
-        """Whether no work is planned on `day` at all: the predicate `domain.week.remaining_week` takes."""
-        return self.day_class(day) is not DayClass.WORKING
